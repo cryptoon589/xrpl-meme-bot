@@ -17,6 +17,7 @@ on:
       - feature/hunterix-micro-shadow-liquidity-20261124
       - analysis/hunterix-abc-shadow-edge-20261124
       - analysis/hunterix-early-burst-abc-20261128
+      - analysis/hunterix-b2-robustness-holdout-20261128
   pull_request:
     branches:
       - feature/hunterix-dynamic-meme-universe-20261121
@@ -81,6 +82,8 @@ jobs:
           node scripts/test_micro_amm_shadow.js
           node scripts/test_abc_shadow_edge.js
           node scripts/test_early_burst_shadow.js
+          node scripts/test_b2_robustness.js
+          node --check scripts/audit_b2_robustness.js
           node --check scripts/audit_early_burst_shadow.js
           node scripts/test_abc_historical_quality.js
           node --check scripts/audit_abc_historical_quality.js

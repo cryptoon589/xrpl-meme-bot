@@ -35,18 +35,24 @@ const SAMPLE_DISPLAY_LIMIT=12;
 function readOptions(args) {
   if(!args[0] || args[0].startsWith('--'))
     throw Error('Usage: node scripts/audit_abc_shadow_edge.js <epoch.db> [--hours=72] [--limit=2000] [--cohort=signals|scans] [--include-untagged]');
-  const out={path:args[0],hours:72,limit:2000,cohort:'signals',includeUntagged:false};
+  const out={path:args[0],hours:72,limit:2000,cohort:'signals',
+    includeUntagged:false,fromMs:null,toMs:null};
   for(const arg of args.slice(1)){
     if(arg.startsWith('--hours='))out.hours=Number(arg.slice(8));
     else if(arg.startsWith('--limit='))out.limit=Number(arg.slice(8));
     else if(arg.startsWith('--cohort='))out.cohort=arg.slice(9);
     else if(arg==='--include-untagged')out.includeUntagged=true;
+    else if(arg.startsWith('--from='))out.fromMs=Date.parse(arg.slice(7));
+    else if(arg.startsWith('--to='))out.toMs=Date.parse(arg.slice(5));
     else throw Error('Unknown argument '+arg);
   }
   if(!Number.isInteger(out.hours)||out.hours<2||out.hours>168 ||
      !Number.isInteger(out.limit)||out.limit<1||out.limit>10000 ||
-     !['signals','scans'].includes(out.cohort))
-    throw Error('hours=2..168, limit=1..10000, cohort=signals|scans');
+     !['signals','scans'].includes(out.cohort) ||
+     (out.fromMs!==null && !Number.isFinite(out.fromMs)) ||
+     (out.toMs!==null && !Number.isFinite(out.toMs)) ||
+     (out.fromMs!==null && out.toMs!==null && out.toMs<=out.fromMs))
+    throw Error('hours=2..168, limit=1..10000, cohort=signals|scans, from/to ISO UTC range');
   return out;
 }
 function availableTable(db,name){
@@ -165,14 +171,15 @@ function makeCandidates(db,options,now=Date.now()){
   for(const t of requirements)if(!availableTable(db,t))
     return {candidates:[],counters:{['missing_table_'+t]:1},fatal:true};
   const hasTokens=availableTable(db,'tokens');
-  const since=now-options.hours*3600000;
+  const since=options.fromMs ?? now-options.hours*3600000;
+  const until=options.toMs ?? now;
   const samples=options.cohort==='scans'
-    ?db.prepare('SELECT raw_currency,token_issuer,token_currency,observed_at FROM paper_amm_reserve_evidence WHERE observed_at>=? ORDER BY observed_at ASC LIMIT ?').all(since,options.limit)
+    ?db.prepare('SELECT raw_currency,token_issuer,token_currency,observed_at FROM paper_amm_reserve_evidence WHERE observed_at>=? AND observed_at<? ORDER BY observed_at ASC LIMIT ?').all(since,until,options.limit)
     :db.prepare(
       "SELECT raw_currency,token_issuer,token_currency,observed_at,event_type "+
       "FROM paper_opportunity_events WHERE event_type IN ('burst_seen','momentum_seen') "+
-      "AND observed_at>=? ORDER BY observed_at ASC LIMIT ?"
-    ).all(since,options.limit);
+      "AND observed_at>=? AND observed_at<? ORDER BY observed_at ASC LIMIT ?"
+    ).all(since,until,options.limit);
   const prior=new Map(),aliasesCache=new Map(),candidates=[];
   const reserveBefore=db.prepare('SELECT * FROM paper_amm_reserve_evidence '+
      'WHERE raw_currency=? AND token_issuer=? AND observed_at<=? AND observed_at>=? '+
@@ -299,7 +306,9 @@ function cli(opts,now=Date.now()){
     db.pragma('query_only = ON');
     const result=audit(db,opts,now);
     console.log('=== HUNTERIX A/B/C SHADOW EDGE STUDY (READ ONLY) ===');
-    console.log('Cohort:',opts.cohort,'hours:',opts.hours,'limit:',opts.limit);
+    console.log('Cohort:',opts.cohort,'hours:',opts.hours,'limit:',opts.limit,
+      'period_from:',new Date(opts.fromMs ?? now-opts.hours*3600000).toISOString(),
+      'period_to_exclusive:',new Date(opts.toMs ?? now).toISOString());
     console.log('Meme policy:',opts.includeUntagged?
       'EXPLORATORY including unverified issues (NOT trade eligible)':
       'positive issuer-exact meme-tag evidence within previous 45m required');
