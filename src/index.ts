@@ -28,6 +28,7 @@ import { RiskFilter } from './risk/riskFilters';
 import { TokenScorer } from './scoring/tokenScorer';
 import { IssuerReputation } from './scoring/issuerReputation';
 import { PaperTrader } from './paper/paperTrader';
+import { PriorityPaperExitMonitor } from './paper/priorityPaperExitMonitor';
 import { TelegramAlerter } from './telegram/alerts';
 import { Database } from './db/database';
 import { AlertPayload } from './types';
@@ -60,6 +61,7 @@ import { selectDynamicScanTokens } from './scanner/dynamicMemeScheduler';
 // Global state
 let isRunning = false;
 let scanInterval: NodeJS.Timeout | null = null;
+let priorityExitMonitor: PriorityPaperExitMonitor | null = null;
 let healthCheckInterval: NodeJS.Timeout | null = null;
 
 // Per-token trade lock: prevents duplicate paper/live trades from parallel batch workers
@@ -1088,6 +1090,11 @@ function startPeriodicScan(
   const HOLDER_SCAN_INTERVAL = 24; // Scan holders every 24th cycle (~6 minutes)
   let scanCycle = 0;
   let isScanning = false;
+  // Explicit opt-in PAPER only. Default OFF. A separate prioritized sweep
+  // must NEVER activate in LIVE/AUTO or bypass the entry freeze.
+  const priorityPaperExits = !!paperTrader && config.mode==='PAPER' &&
+    process.env.LIVE_TRADING==='false' &&
+    process.env.BOT_PAPER_PRIORITY_EXIT_MONITOR==='1';
 
   const scanTokens = async () => {
     if (!isRunning || isScanning) {
@@ -1535,7 +1542,7 @@ function startPeriodicScan(
 
       // Check exits for ALL open positions — catches orphaned positions
       // (tokens that got pruned from the scan list but still have open trades)
-      if (paperTrader && paperTrader.getOpenPositions().length > 0) {
+      if (!priorityPaperExits && paperTrader && paperTrader.getOpenPositions().length > 0) {
         const orphanExitEvents = await paperTrader.checkAllOpenExits(async (currency, issuer, rawCurrency) => {
           const p = await ammPriceFetcher.getPrice(
             currency,issuer,rawCurrency,true,process.env.BOT_USE_RESERVE_QUOTES === '1'
@@ -1578,6 +1585,65 @@ function startPeriodicScan(
 
   scanTokens();
   scanInterval = setInterval(scanTokens, 15000);
+
+  // Priority PAPER exits: run independently of general discovery scan length.
+  // No extra RPC when flat; for open positions share the existing bounded XRPL
+  // client and AMM cache. Per-token scan exit checks remain in place. The
+  // end-of-scan catch-all sweep is disabled only while this feature is active.
+  // Quote failures preserve inventory; never manufacture a threshold fill.
+  if (priorityPaperExits && paperTrader) {
+    priorityExitMonitor = new PriorityPaperExitMonitor({
+      active: () => isRunning,
+      openCount: () => paperTrader.getOpenPositions().length,
+      sweep: async () => {
+        let missingQuotes=0;
+        const events = await paperTrader.checkAllOpenExits(async (currency, issuer, rawCurrency) => {
+          try {
+            // Do NOT use forceFresh: the 15s open-position cache avoids
+            // duplicate AMM RPC when a scan already fetched the same quote.
+            const p=await ammPriceFetcher.getPrice(currency,issuer,rawCurrency,true,false);
+            if (!p || p.source!=='amm' || !p.observedAtMs ||
+                Date.now()-p.observedAtMs<0 || Date.now()-p.observedAtMs>15000 ||
+                !(p.poolXRP>0) || !(p.poolTokens>0)) {
+              missingQuotes++;
+              return null;
+            }
+            return p;
+          } catch (e) {
+            missingQuotes++;
+            warn('[PriorityExit] shared XRPL quote failed: '+String(e).slice(0,100));
+            return null;
+          }
+        });
+        return {events,missingQuotes};
+      },
+      onExit: ct => {
+        if (ct.status!=='partial' && ct.status!=='closed') return;
+        if (ct.status==='closed' && ct.exitReason==='force_close_no_price') return;
+        setTimeout(() => sendAlert(telegramAlerter,db,{
+          type:ct.status==='partial'?'paper_trade_partial_close':'paper_trade_closed',
+          tokenCurrency:ct.tokenCurrency,tokenIssuer:ct.tokenIssuer,
+          paperTrade:ct,
+          message:ct.status==='partial'
+            ? 'Partial sale '+ct.tokenCurrency+': '+ct.remainingPosition.toFixed(0)+'% remains open'
+            : 'Closed '+ct.tokenCurrency+': '+(ct.pnlPercent?.toFixed(1)??'N/A')+'% PnL'
+        },config),0);
+      },
+      onCompleted: stats => {
+        if (stats.completedSweeps===1 || stats.completedSweeps%10===0 ||
+            (stats.completionGapMs!==null && stats.completionGapMs>30000)) {
+          info('[PriorityExit] completed: open='+stats.positions+
+            ' events='+stats.events+' missing_quotes='+stats.missingQuotes+
+            ' elapsed_ms='+stats.elapsedMs+
+            ' gap_ms='+(stats.completionGapMs??'first')+
+            ' overlap_skips='+stats.skippedBusy);
+        }
+      },
+      onFailure: err => warn('[PriorityExit] sweep failed; existing inventory retained: '+String(err).slice(0,120)),
+    },15000);
+    priorityExitMonitor.start();
+    info('[PriorityExit] enabled: 15s PAPER-only dedicated exit sweep; scan-entry and freeze gates unchanged');
+  }
 
   // Hourly summary + hot token leaderboard
   hourlySummaryTimer = setInterval(async () => {
@@ -2005,6 +2071,7 @@ function setupGracefulShutdown(xrplClient: XRPLClient, db: Database): void {
     isRunning = false;
 
     if (scanInterval) clearInterval(scanInterval);
+    if (priorityExitMonitor) priorityExitMonitor.stop();
     if (healthCheckInterval) clearInterval(healthCheckInterval);
     if (txProcessingTimer) clearInterval(txProcessingTimer);
     if (healthServer) healthServer.close();
