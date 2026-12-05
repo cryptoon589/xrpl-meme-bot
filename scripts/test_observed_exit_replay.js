@@ -114,7 +114,6 @@ try{
     '--cohort=signals','--limit=100','--focus-issuer='+issuer
   ],{encoding:'utf8',cwd:dir});
   assert(output.includes('observed_TP1 at 6.7000min'),output);
-  assert(output.includes('NO')===false || true);
   assert(output.includes('No provider requests, PM2 actions, db writes, trading or unfreeze.'),output);
   assert.deepEqual(fs.readFileSync(file),before,'must not mutate database');
   console.log('PASS JOETA burst TP1 vs launch, 5-minute gap risk, no phantom threshold sells, TP2 fractions, missing exits, exact issuer and immutable SQLite');
