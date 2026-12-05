@@ -19,6 +19,7 @@ on:
       - analysis/hunterix-early-burst-abc-20261128
       - analysis/hunterix-b2-robustness-holdout-20261128
       - analysis/hunterix-exit-observation-replay-20261205
+      - feature/hunterix-priority-paper-exit-sweep-20261205
   pull_request:
     branches:
       - feature/hunterix-dynamic-meme-universe-20261121
@@ -106,6 +107,7 @@ jobs:
       - name: PAPER entry-only freeze and restart-safe exit-state checkpoint (synthetic SQLite)
         run: |
           node scripts/test_paper_exit_only_restart.js
+          node scripts/test_priority_paper_exit_monitor.js
           node --check scripts/paper_entry_control.js
           python3 -m py_compile scripts/check_paper_restart_safety.py scripts/guarded_flat_paper_cutover.py
           python3 scripts/test_guarded_flat_cutover.py
