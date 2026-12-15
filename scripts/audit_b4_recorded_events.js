@@ -25,6 +25,23 @@ function load(pathToFile){
     return r;
   });
 }
+function loadMany(files){
+  if(!files.length || files.length>3)
+    throw Error('Provide 1..3 chronologically adjacent B4 daily JSONL files');
+  const sorted=[...files].sort((a,b)=>path.basename(a).localeCompare(path.basename(b)));
+  const seen=new Set();
+  for(let i=0;i<sorted.length;i++){
+    const date=path.basename(sorted[i]).slice(0,10);
+    if(seen.has(date))throw Error('Duplicate B4 capture date is ambiguous');
+    seen.add(date);
+    if(i){
+      const prev=Date.parse(path.basename(sorted[i-1]).slice(0,10)+'T00:00:00Z');
+      const cur=Date.parse(date+'T00:00:00Z');
+      if(cur-prev!==86400000)throw Error('B4 daily files must be consecutive UTC days');
+    }
+  }
+  return sorted.flatMap(file=>load(file));
+}
 function analyze(entries){
   const states=new Map(),out={signals:0,unquotableSignals:0,flows:0,
     usableFlowObservations:0,observedQuotes:0,eligible:0,
@@ -101,10 +118,14 @@ function analyze(entries){
   return out;
 }
 function cli(args){
-  if(args.length!==1)throw Error('Usage: node audit_b4_recorded_events.js <YYYY-MM-DD.jsonl>');
-  const data=load(args[0]),out=analyze(data);
+  if(args.length<1||args.length>3)
+    throw Error('Usage: node audit_b4_recorded_events.js <day1.jsonl> [day2.jsonl] [day3.jsonl]');
+  // An episode can start before UTC midnight and expire after midnight.
+  // Replay adjacent daily files together to preserve its terminal outcome.
+  const data=loadMany(args),out=analyze(data);
   console.log('=== B4 PROSPECTIVE EVENT JOURNAL — CLASSIFICATION ONLY ===');
-  console.log('Source:',path.basename(args[0]),'records:',data.length);
+  console.log('Sources:',args.map(x=>path.basename(x)).sort().join(','),'records:',data.length);
+  if(args.length===1)console.log('BOUNDARY WARNING: include adjacent UTC day files if any 90s window crosses midnight.');
   console.log(JSON.stringify(out,null,2));
   console.log('No tx hash or XRP inflow establishes independent organic buyers.');
   console.log('Missing/stale post-flow quotes, restarts and partial windows are never positive trades.');
@@ -113,4 +134,4 @@ function cli(args){
 }
 if(require.main===module)try{cli(process.argv.slice(2));}
 catch(e){console.error('B4 JOURNAL AUDIT FAILED:',e.message);process.exitCode=2;}
-module.exports={load,analyze,cli};
+module.exports={load,loadMany,analyze,cli};
