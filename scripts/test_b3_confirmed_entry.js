@@ -37,7 +37,7 @@ function candidate(label,issuer,offsetMs,kind='pass'){
       reserve(raw,issuer,label,ts+3*min,400,100000);
       reserve(raw,issuer,label,ts+5*min,2200,105000);
     }else if(kind==='dump'){
-      reserve(raw,issuer,label,ts+3*min,1000,500000);
+      reserve(raw,issuer,label,ts+3*min,1700,500000);
     }else {
       reserve(raw,issuer,label,ts+3*min,2200,105000);
     }
