@@ -169,7 +169,7 @@ function cli(args,now=Date.now()){
     console.log('First B2 signal/issue/UTC day; attempt consumes slot even when rejected.');
     console.log('Confirmation = first issuer-exact AMM +2..8m, post-signal feature recorded before quote.');
     console.log('Hypothetical buy AT CONFIRMATION, exits measured from confirmation.');
-    console.log('Base A candidates:',x.base.data.candidates.length,
+    console.log('Base A candidates:',x.base.candidates.length,
       'B2 first/day:',x.records.length,
       'distinct issues:',x.selection.distinctIssues||0);
     console.log('Pre-entry selection:',JSON.stringify(x.selection));
