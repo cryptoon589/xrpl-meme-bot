@@ -22,6 +22,7 @@ on:
       - feature/hunterix-priority-paper-exit-sweep-20261205
       - analysis/hunterix-b3-confirmed-entry-20261215
       - analysis/hunterix-b4-event-flow-probe-20261215
+      - feature/hunterix-b4-paper-event-journal-20261215
   pull_request:
     branches:
       - feature/hunterix-dynamic-meme-universe-20261121
