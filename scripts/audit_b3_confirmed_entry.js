@@ -10,7 +10,7 @@ const fs=require('node:fs'),SQLite=require('better-sqlite3');
 const abc=require('./audit_abc_shadow_edge');
 const early=require('./audit_early_burst_shadow');
 
-const PRE_REGISTERED_UTC='2026-12-15T00:00:00.000Z';
+const PRE_REGISTERED_UTC='2026-12-15';
 const HOLDOUT_START_UTC='2026-12-16T00:00:00.000Z';
 const RULES=Object.freeze({
   confirmMinMs:120000,confirmMaxMs:480000,
