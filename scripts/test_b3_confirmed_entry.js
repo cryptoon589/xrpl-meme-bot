@@ -136,7 +136,7 @@ try {
   assert(x.horizons[30].B3.metrics.n<=2);
   assert(x.horizons[10].rejected.metrics.n>0,
     'rejected eligible confirmation cohort must expose potentially missed winners');
-  assert.equal(b3.PRE_REGISTERED_UTC,'2026-12-15T00:00:00.000Z');
+  assert.equal(b3.PRE_REGISTERED_UTC,'2026-12-15');
   assert.equal(b3.HOLDOUT_START_UTC,'2026-12-16T00:00:00.000Z');
   assert.throws(()=>b3.select(db,{...opts,includeUntagged:true},NOW),/tagged/);
   assert.throws(()=>b3.select(db,{...opts,cohort:'scans'},NOW),/tagged/);
