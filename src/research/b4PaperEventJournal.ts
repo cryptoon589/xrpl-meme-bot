@@ -71,7 +71,33 @@ export class B4PaperEventJournal {
         throw Error('B4 journal must not follow a symlink');
     }else fs.mkdirSync(this.dir,{mode:0o700});
     this.now=opts?.now||Date.now;
-    this.allowed=opts?.allowed||(()=>readPaperEntryFreeze(base).frozen);
+    this.allowed=opts?.allowed||(()=>readPaperEntryFreeze(base).reason==='operator_freeze');
+    this.recoverCurrentDayDedup();
+  }
+
+  private recoverCurrentDayDedup():void {
+    // Preserve one-attempt/day and exact-tx hash dedup across process restarts.
+    // Recovery never reactivates an old 90-second observation window.
+    const file=path.join(this.dir,this.day(this.now())+'.jsonl');
+    if(!fs.existsSync(file))return;
+    const st=fs.lstatSync(file);
+    if(!st.isFile()||st.isSymbolicLink()||st.size>MAX_DAILY_BYTES)
+      throw Error('B4 existing daily journal is unsafe or oversized');
+    const data=fs.readFileSync(file,'utf8');
+    for(const line of data.split('\n')){
+      if(!line.trim())continue;
+      let record:any;
+      try{record=JSON.parse(line);}catch{
+        // Incomplete/corrupt journal prevents silent duplicate inference.
+        throw Error('B4 existing daily journal contains invalid JSON');
+      }
+      if(record.schema!==SCHEMA_VERSION)continue;
+      if(['signal','signal_unquotable'].includes(record.type) &&
+          typeof record.signalId==='string' && record.signalId.length<200)
+        this.seenDays.add(record.signalId);
+      if(record.type==='validated_amm_flow' && typeof record.txHash==='string' &&
+          HEX_HASH.test(record.txHash))this.seenHashes.add(record.txHash.toUpperCase());
+    }
   }
 
   private key(raw:string,issuer:string){return raw+':'+issuer;}
