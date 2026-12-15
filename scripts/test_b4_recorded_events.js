@@ -62,16 +62,17 @@ try{
  // is written into the next UTC day's file. Auditing both preserves the
  // missing-quote classification; reading only the first day stays incomplete.
  const late=Date.parse('2026-12-15T23:59:45Z');
- const crossed=key(one).replace('2026-12-15','2026-12-15')+':cross-midnight';
+ const three='rpYYe5GQWX7hEPkyMGuDnaCvYM74BxtBLM';
+ const crossed=key(three);
  const nextFile=path.join(dir,'2026-12-16.jsonl');
  const firstDay=path.join(dir,'2026-12-15.jsonl');
- const justSignal={...signal(one),atMs:late,signalAtMs:late,signalId:crossed,
+ const justSignal={...signal(three),atMs:late,signalAtMs:late,signalId:crossed,
    signalQuote:quote(late-1000)};
  const nextExpired={schema:1,type:'expired',atMs:late+93000,
-   signalId:crossed,rawCurrency:raw,issuer:one,signalAtMs:late,
+   signalId:crossed,rawCurrency:raw,issuer:three,signalAtMs:late,
    observedFlows:0,observedQuotes:0,reason:'missing_quote_in_90s'};
- fs.appendFileSync(firstDay,JSON.stringify(justSignal)+'\\n');
- fs.writeFileSync(nextFile,JSON.stringify(nextExpired)+'\\n');
+ fs.appendFileSync(firstDay,JSON.stringify(justSignal)+'\n');
+ fs.writeFileSync(nextFile,JSON.stringify(nextExpired)+'\n');
  const beforeJoined=audit.analyze(audit.load(firstDay));
  assert.equal(beforeJoined.incomplete,1,
    'single-day audit cannot silently treat an expired-next-day episode as resolved');
