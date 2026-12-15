@@ -20,6 +20,7 @@ on:
       - analysis/hunterix-b2-robustness-holdout-20261128
       - analysis/hunterix-exit-observation-replay-20261205
       - feature/hunterix-priority-paper-exit-sweep-20261205
+      - analysis/hunterix-b3-confirmed-entry-20261215
   pull_request:
     branches:
       - feature/hunterix-dynamic-meme-universe-20261121
@@ -85,6 +86,8 @@ jobs:
           node scripts/test_abc_shadow_edge.js
           node scripts/test_early_burst_shadow.js
           node scripts/test_b2_robustness.js
+          node scripts/test_b3_confirmed_entry.js
+          node --check scripts/audit_b3_confirmed_entry.js
           node scripts/test_observed_exit_replay.js
           node --check scripts/audit_observed_exit_replay.js
           node --check scripts/audit_b2_robustness.js
