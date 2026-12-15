@@ -18,7 +18,7 @@ function reserve(raw,issuer,label,ts,xrp=2000,tokens=100000){
     .run(raw,issuer,label,ts,xrp,tokens,100,'amm');
 }
 function feature(label,issuer,ts,buys=4,unique=4,volume=35,sells=7){
-  db.prepare('INSERT INTO market_snapshots VALUES(?,?,?,?,?,?,?,?)')
+  db.prepare('INSERT INTO market_snapshots VALUES(?,?,?,?,?,?,?)')
     .run(label,issuer,ts,buys,unique,volume,sells);
 }
 function event(raw,issuer,label,ts,type){
