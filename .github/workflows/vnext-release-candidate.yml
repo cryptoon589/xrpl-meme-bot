@@ -23,6 +23,7 @@ on:
       - analysis/hunterix-b3-confirmed-entry-20261215
       - analysis/hunterix-b4-event-flow-probe-20261215
       - feature/hunterix-b4-paper-event-journal-20261215
+      - release/hunterix-b4-capture-cutover-20261215
   pull_request:
     branches:
       - feature/hunterix-dynamic-meme-universe-20261121
@@ -127,6 +128,8 @@ jobs:
           python3 scripts/test_guarded_v213_amm_shadow_upgrade.py
           python3 scripts/test_guarded_v214_issuer_movers_upgrade.py
           python3 scripts/test_guarded_v215_micro_observation_upgrade.py
+          python3 scripts/test_guarded_b4_paper_capture_cutover.py
+          python3 -m py_compile scripts/guarded_b4_paper_capture_cutover.py
           python3 -m py_compile scripts/guarded_v215_micro_observation_upgrade.py
           python3 -m py_compile scripts/guarded_v214_issuer_movers_upgrade.py
           python3 -m py_compile scripts/guarded_v213_amm_shadow_upgrade.py
