@@ -16,7 +16,7 @@
 ## Known limitations
 
 - A flow transaction hash is not a buyer identity; routed multi-leg swaps can complicate inference. Follow-through quality cannot be validated as distinct wallet count using this archive.
-- First/day hash and attempt dedup is in-process. A restart can generate repeated entries in the same date's file; downstream research must dedup by exact hash and issuer/day, and flag restart gaps. No persistence guarantees for a crash or power loss between writes.
+- Same-day first-issue attempts and transaction hashes are rebuilt from the bounded journal on startup; previous 90-second watch windows are **not** resumed. Downstream research must explicitly flag restart gaps and verify all event/quote timestamps. A crash or power failure during a write may leave an incomplete journal, in which case startup fails closed until reviewed.
 - Two successful flow observations after the signal may be rare; 90 seconds of passive quote fetches may be empty.
 - When the optional recorder is OFF, there are zero journal writes or callbacks to it. It has no authority to alter TDE, entry freeze, PAPER positions, profit targets, sell execution or wallet balances.
 - This capture implementation has no forward performance results and is not yet VPS-tested.
