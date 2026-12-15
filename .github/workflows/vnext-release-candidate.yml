@@ -92,6 +92,8 @@ jobs:
           node scripts/test_b4_event_flow_probe.js
           node scripts/test_b4_capture_feasibility.js
           node scripts/test_b4_paper_event_journal.js
+          node scripts/test_b4_recorded_events.js
+          node --check scripts/audit_b4_recorded_events.js
           node --check scripts/audit_b4_capture_feasibility.js
           node --check scripts/audit_b3_confirmed_entry.js
           node scripts/test_observed_exit_replay.js
