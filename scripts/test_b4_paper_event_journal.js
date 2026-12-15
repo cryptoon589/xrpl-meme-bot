@@ -75,6 +75,15 @@ try{
   assert.equal(expired.length,2);
   assert.equal(expired.find(x=>x.issuer===issuer).observedFlows,2);
   assert.equal(expired.find(x=>x.issuer===other).reason,'missing_quote_in_90s');
+  // A restart must not permit a second same-day candidate or reuse the
+  // partial pre-restart signal window to manufacture continuity.
+  const restarted=new B4PaperEventJournal(dir,{now:()=>at,allowed:()=>allowed});
+  assert.equal(restarted.observeSignal(signal()),false,
+    'first signal per issue/day persists across restart');
+  assert.equal(restarted.observeValidatedFlow(flow(1),at),false,
+    'a recovered hash cannot be replayed without an active signal');
+  assert.equal(restarted.expireAndReport().active,0,
+    'a restart never pretends an old 90s window remained continuously observed');
 
   const emptyRoot=fs.mkdtempSync(path.join(os.tmpdir(),'hunterix-b4-symlink-'));
   try{
