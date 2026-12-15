@@ -50,6 +50,9 @@ module.exports={
       // Old PM2 restarts can retain pre-release env; the code also defaults
       // this guard ON for dynamic PAPER unless explicitly set to '0'.
       BOT_PAPER_STREAM_SHADOW_ONLY:'1',
+      // B4 per-transaction capture requires separate operator-approved
+      // frozen/flat PAPER release. OFF in PM2 config by construction.
+      BOT_PAPER_B4_EVENT_CAPTURE:'0',
       HUNTERIX_MEME_ENTRY_ALLOWLIST_FILE:path.join(root,'state','paper_meme_entry_allowlist.json'),
       HUNTERIX_OPERATOR_MEME_ALLOWLIST_APPROVED_SHA256:process.env.HUNTERIX_OPERATOR_MEME_ALLOWLIST_APPROVED_SHA256,
       BOT_USE_RESERVE_QUOTES:'1',

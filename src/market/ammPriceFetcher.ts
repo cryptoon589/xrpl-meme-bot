@@ -27,6 +27,9 @@ export interface TokenPrice {
 }
 
 export class AMMPriceFetcher {
+  // Passive, optional observation of newly fetched AMM quotes only.
+  // No new requests, cache bypasses, or change to the returned price.
+  public onFreshAmmQuote?: (rawCurrency:string,issuer:string,quote:TokenPrice)=>void;
   private xrplClient: XRPLClient;
   // Cache: key = "currency:issuer", value = { price, fetchedAt }
   private cache: Map<string, { price: TokenPrice; fetchedAt: number }> = new Map();
@@ -122,6 +125,10 @@ export class AMMPriceFetcher {
         const observed = { ...ammPrice, observedAtMs: Date.now() };
         this.cache.set(key, { price: observed, fetchedAt: observed.observedAtMs });
         this.nullCache.delete(key); // recovery should not retain stale failed lookup
+        if(this.onFreshAmmQuote){
+          try{this.onFreshAmmQuote(ammCurrency,issuer,observed);}
+          catch{/* Optional research capture cannot block existing scanner/trades. */}
+        }
         return observed;
       }
     }

@@ -18,6 +18,7 @@ import http from 'http';
 import { readPaperEntryFreeze } from './risk/paperEntryFreeze';
 import { PAPER_STREAM_SHADOW_REASON, paperStreamShadowOnly } from './risk/paperStreamShadowOnly';
 import { AmmPressureEvidence } from './diagnostics/ammPressureEvidence';
+import { B4PaperEventJournal } from './research/b4PaperEventJournal';
 import { XRPLClient } from './xrpl/client';
 import { TokenDiscovery } from './scanner/tokenDiscovery';
 import { AMMScanner } from './scanner/ammEvents';
@@ -192,6 +193,43 @@ async function main() {
   const telegramAlerter = new TelegramAlerter(config);
   const burstDetector = new BurstDetector(xrplClient, telegramAlerter, db);
 
+  // B4 is an explicitly opted-in forensic capture ONLY. No TDE, entry,
+  // wallet, network request or production DB integration is permitted.
+  const b4CaptureRequested = process.env.BOT_PAPER_B4_EVENT_CAPTURE === '1';
+  if (b4CaptureRequested && (config.mode!=='PAPER' ||
+      process.env.LIVE_TRADING!=='false' ||
+      !!process.env.TRADING_WALLET_SEED ||
+      process.env.BOT_PAPER_MEME_DISCOVERY!=='1' ||
+      process.env.BOT_PAPER_STREAM_SHADOW_ONLY!=='1' ||
+      readPaperEntryFreeze().reason!=='operator_freeze' ||
+      !paperTrader || paperTrader.getOpenPositions().length!==0)) {
+    throw new Error('[B4Capture] strict opt-in requires frozen FLAT PAPER, no seed, shadow-only stream');
+  }
+  const b4Capture = b4CaptureRequested ? new B4PaperEventJournal(process.cwd(),{
+    allowed:()=>config.mode==='PAPER' &&
+      process.env.LIVE_TRADING==='false' &&
+      !process.env.TRADING_WALLET_SEED &&
+      readPaperEntryFreeze().reason==='operator_freeze' &&
+      !!paperTrader && paperTrader.getOpenPositions().length===0,
+  }) : null;
+  if(b4Capture){
+    ammPriceFetcher.onFreshAmmQuote=(rawCurrency,issuer,q)=>{
+      // Passive: called on pre-existing AMM fetch success only, never on a
+      // cached quote, DEX price, or an additional B4 network request.
+      b4Capture.observeFetchedAmmQuote(rawCurrency,issuer,{
+        source:q.source,observedAtMs:q.observedAtMs??0,
+        poolXRP:q.poolXRP,poolTokens:q.poolTokens,
+        tradingFeeUnits:q.tradingFee
+      });
+    };
+    const b4Timer=setInterval(()=>{
+      const st=b4Capture.expireAndReport();
+      if(st.active||st.signals||st.failures) info('[B4Capture] observation-only '+JSON.stringify(st));
+    },60000);
+    b4Timer.unref();
+    info('[B4Capture] explicitly enabled PAPER-only passive flow/quote journal; no extra RPC');
+  }
+
   // The operator's explicit manual list is the ONLY permanent token blacklist.
   // Missing manifest => startup fails closed, rather than silently guessing
   // what the operator previously chose to blacklist.
@@ -219,6 +257,10 @@ async function main() {
       // legacy/TDE/BURST signal mutation. Hash dedup prevents retried
       // validated stream events from double-counting volume.
       if(ammPressureEvidence.observe(flow,now)){
+        // Individual validated tx hashes were previously discarded after
+        // aggregation into 15-minute DB breadcrumbs. Keep only if explicitly
+        // opted in; this cannot alter BURST/legacy buy pressure or PAPER.
+        b4Capture?.observeValidatedFlow(flow,now);
         const newSnap=ammPressureEvidence.snapshot(flow.rawCurrency,flow.issuer,now);
         const oldSnap=buyPressureTracker.getSnapshot(flow.rawCurrency,flow.issuer);
         const detail='AMM5m in='+newSnap.inflows+' out='+newSnap.outflows+
@@ -274,6 +316,16 @@ async function main() {
         eventType:'burst_seen',source:'burst',priceXRP,
         detail:'poolXRP='+poolXrpReserve.toFixed(2)});
       if (isBlocklistedToken(currency, issuer, rawCurrency)) { debug(`Burst skipped — blocklisted: ${currency}`); return; }
+      if(b4Capture && dynamicMemeUniverse.hasIssue(rawCurrency||currency,issuer)){
+        const signalAtMs=Date.now();
+        b4Capture.observeSignal({
+          rawCurrency:rawCurrency||currency,issuer,source:'burst_seen',signalAtMs,
+          signalQuote:{source:reserveQuote?.priceSource||'orderbook',
+            observedAtMs:reserveQuote?.priceObservedAtMs||0,
+            poolXRP:poolXrpReserve,poolTokens:reserveQuote?.poolTokens||0,
+            tradingFeeUnits:reserveQuote?.tradingFeeUnits??-1}
+        });
+      }
       const burstKey = `${currency}:${issuer}`;
       // Skip tokens that were recently force-closed for no-price
       const noPriceCooldownTs = noPriceCooldowns.get(burstKey);
@@ -504,6 +556,20 @@ async function main() {
           rawCurrency:currency,observedAt:Date.now(),eventType:'stream_quoted',
           source:'stream',priceXRP:ammPrice.priceXRP,
           detail:'buyers='+snap.uniqueBuyers+' buyVolXRP='+snap.buyVolumeXRP.toFixed(2)});
+
+        // A recorded momentum signal is a pre-existing callback, not a B4
+        // entry decision. Journal only tagged, B2-like pressure and AMM quote.
+        if(b4Capture && dynamicMemeUniverse.hasIssue(currency,issuer) &&
+           snap.uniqueBuyers>=2 && snap.buyCount>=2 &&
+           snap.buyVolumeXRP>=10 &&
+           snap.buyVolumeXRP>=1.25*Math.max(1,snap.sellVolumeXRP)){
+          b4Capture.observeSignal({
+            rawCurrency:currency,issuer,source:'momentum_seen',signalAtMs:Date.now(),
+            signalQuote:{source:ammPrice.source,observedAtMs:ammPrice.observedAtMs||0,
+              poolXRP:ammPrice.poolXRP,poolTokens:ammPrice.poolTokens,
+              tradingFeeUnits:ammPrice.tradingFee}
+          });
+        }
 
         // Check whale presence in stream buyers
         const streamBestWR = whaleTracker.getBestWhaleWinRate(snap.buyerWallets ?? []);
