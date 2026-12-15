@@ -58,8 +58,37 @@ try{
  assert(output.includes('CLASSIFICATION ONLY'));
  assert(output.includes('No backtest P&L'));
  assert.deepEqual(fs.readFileSync(file),before,'read-only replay cannot modify archive');
+ // A signal may begin at 23:59:59 UTC, but the 90s terminal expiration
+ // is written into the next UTC day's file. Auditing both preserves the
+ // missing-quote classification; reading only the first day stays incomplete.
+ const late=Date.parse('2026-12-15T23:59:45Z');
+ const crossed=key(one).replace('2026-12-15','2026-12-15')+':cross-midnight';
+ const nextFile=path.join(dir,'2026-12-16.jsonl');
+ const firstDay=path.join(dir,'2026-12-15.jsonl');
+ const justSignal={...signal(one),atMs:late,signalAtMs:late,signalId:crossed,
+   signalQuote:quote(late-1000)};
+ const nextExpired={schema:1,type:'expired',atMs:late+93000,
+   signalId:crossed,rawCurrency:raw,issuer:one,signalAtMs:late,
+   observedFlows:0,observedQuotes:0,reason:'missing_quote_in_90s'};
+ fs.appendFileSync(firstDay,JSON.stringify(justSignal)+'\\n');
+ fs.writeFileSync(nextFile,JSON.stringify(nextExpired)+'\\n');
+ const beforeJoined=audit.analyze(audit.load(firstDay));
+ assert.equal(beforeJoined.incomplete,1,
+   'single-day audit cannot silently treat an expired-next-day episode as resolved');
+ const joined=audit.analyze(audit.loadMany([nextFile,firstDay]));
+ assert.equal(joined.signals,3);
+ assert.equal(joined.incomplete,0);
+ assert.equal(joined.noValidConfirmation,2,
+   'cross-midnight missing quote must be counted when adjacent days are combined');
+ assert.throws(()=>audit.loadMany([firstDay,firstDay]),/Duplicate B4/);
+ const outputJoined=cp.execFileSync(process.execPath,
+   [path.join(__dirname,'audit_b4_recorded_events.js'),firstDay,nextFile],
+   {encoding:'utf8',cwd:dir});
+ assert(outputJoined.includes('2026-12-16.jsonl'));
+ assert(outputJoined.includes('No backtest P&L'));
+
  const bad=path.join(dir,'bad.jsonl');
  fs.writeFileSync(bad,'{"schema":1,"type":"signal"}\n');
  assert.throws(()=>audit.load(bad),/dated B4 JSONL/);
- console.log('PASS B4 prospective capture audit: exact synthetic hash+AMM-quote classification, expired missing quote, incomplete-safe counts, immutable JSONL and no fabricated P&L');
+ console.log('PASS B4 prospective capture audit: exact synthetic hash+AMM-quote classification, expired missing quote including cross-midnight, incomplete-safe counts, immutable JSONL and no fabricated P&L');
 }finally{fs.rmSync(dir,{force:true,recursive:true});}
