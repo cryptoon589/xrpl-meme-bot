@@ -119,8 +119,20 @@ def stage_tests(review:Path) -> None:
 def restart_with_feature(enabled:bool) -> None:
     # PM2 --update-env imports the deliberately selected operator flag.
     # Source ecosystem default remains OFF; do not permanently mutate it.
-    env=dict(os.environ)
-    env[CAPTURE_ENV]="1" if enabled else "0"
+    # Do not let unrelated exports from an interactive root shell override
+    # the reviewed PM2 PAPER safety configuration during --update-env.
+    forbidden_prefixes=("BOT_","HUNTERIX_","XRPL_")
+    forbidden_keys={"MODE","LIVE_TRADING","TRADING_WALLET_SEED",
+                    "MAX_OPEN_TRADES","NODE_ENV"}
+    env={k:v for k,v in os.environ.items()
+         if not k.startswith(forbidden_prefixes) and k not in forbidden_keys}
+    env.update({
+        CAPTURE_ENV:"1" if enabled else "0",
+        "MODE":"PAPER","LIVE_TRADING":"false","TRADING_WALLET_SEED":"",
+        "BOT_PAPER_STREAM_SHADOW_ONLY":"1","BOT_PAPER_MEME_ONLY":"1",
+        "BOT_PAPER_PRIORITY_EXIT_MONITOR":"0","MAX_OPEN_TRADES":"0",
+        "NODE_ENV":"production"
+    })
     r=subprocess.run(
         ["pm2","restart",PM2_NAME,"--update-env"],
         capture_output=True,text=True,timeout=55,env=env
@@ -137,10 +149,16 @@ def preflight(active:Path,review:Path,pin:str, *,
               rollback:bool=False) -> tuple[int,int,float]:
     old_head=pin if rollback else BASE
     check_checkout(active,review,pin,old_head)
-    check_runtime(active,online=True,b4="1" if rollback else "0")
-    h=read_health()
+    runtime=pm2_process().get("pm2_env",{}).get("status")
+    if rollback and runtime not in ("online","stopped"):
+        abort("Rollback requires known online or stopped PM2 record")
+    online=runtime=="online"
+    if not rollback and not online:
+        abort("B4 deploy requires healthy online old PAPER process")
+    check_runtime(active,online=online,b4=None if rollback else "0")
+    h=read_health() if online else None
     values=paper_state(active/"data"/EPOCH_NAME)
-    if h.get("positions")!=values[0]:
+    if h is not None and h.get("positions")!=values[0]:
         abort("PAPER database positions differ from active health")
     if values[0]:
         abort("PAPER not flat; never restart with open/partial positions")
@@ -159,10 +177,11 @@ def run(active:Path,review:Path,pin:str,action:str)->int:
     freeze_required(active)
     # A lock closes the flat-state race with PM2 stop; it cannot prove
     # historical market fills, only ensure no inventory is interrupted.
-    if not acquire_stop_if_flat(active/"data"/EPOCH_NAME):
+    already_stopped=rollback and pm2_process().get("pm2_env",{}).get("status")=="stopped"
+    if not already_stopped and not acquire_stop_if_flat(active/"data"/EPOCH_NAME):
         abort("Not flat at atomic stop gate")
     try:
-        check_runtime(active,online=False,b4="1" if rollback else "0")
+        check_runtime(active,online=False,b4=None if rollback else "0")
         confirm_state(active,state)
         backup=coherent_backup(active/"data"/EPOCH_NAME,active)
         freeze_required(active)
