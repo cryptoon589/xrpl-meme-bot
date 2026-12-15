@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Synthetic flat/frozen B4 capture cutover and rollback safety. No PM2 actions."""
+import importlib.util
+from pathlib import Path
+import os
+import sys
+import tempfile
+from unittest.mock import patch
+
+HERE=Path(__file__).resolve().parent
+sys.path.insert(0,str(HERE))
+spec=importlib.util.spec_from_file_location("b4_guard",HERE/"guarded_b4_paper_capture_cutover.py")
+m=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+def run_tests():
+    assert m.BASE=="e06c9af1bb2ac967a6ead63a6c9a007400478141"
+    assert m.B4_REQUIRED=="02f4c54df802b76020b710895f498608651f5eeb"
+    assert m.CAPTURE_ENV=="BOT_PAPER_B4_EVENT_CAPTURE"
+    for name in (
+        ("node","scripts/test_b4_event_flow_probe.js"),
+        ("node","scripts/test_b4_paper_event_journal.js"),
+        ("node","scripts/test_b4_recorded_events.js"),
+        ("node","scripts/test_paper_exit_only_restart.js"),
+        ("node","scripts/test_priority_paper_exit_monitor.js"),
+        ("node","scripts/test_xrpl_rpc_overload.js"),
+    ):
+        assert name in m.CHECKS,name
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td)
+        (root/"state").mkdir()
+        try:
+            m.freeze_required(root)
+            raise AssertionError("Missing sentinel was not rejected")
+        except RuntimeError:pass
+        freeze=root/m.SENTINEL
+        freeze.write_text("operator-owned freeze\n")
+        freeze.chmod(0o600)
+        m.freeze_required(root)
+        freeze.chmod(0o644)
+        try:
+            m.freeze_required(root)
+            raise AssertionError("Public sentinel permissions not rejected")
+        except RuntimeError:pass
+        freeze.chmod(0o600)
+
+        # Pure dry-run: preflight status must NOT stop/restart/bak/merge.
+        state=(0,72,103.65)
+        with patch.object(m,"preflight",return_value=state), \
+             patch.object(m,"acquire_stop_if_flat",side_effect=AssertionError("stop during status")), \
+             patch.object(m,"stage_tests",side_effect=AssertionError("tests during status")):
+            assert m.run(root,root/"review","f"*40,"status")==0
+
+        # Unverified flatness blocks deployment BEFORE any PM2 stop or Git.
+        with patch.object(m,"preflight",side_effect=RuntimeError("not flat")), \
+             patch.object(m,"acquire_stop_if_flat",side_effect=AssertionError("PM2 changed on bad preflight")):
+            try:
+                m.run(root,root/"review","f"*40,"deploy")
+                raise AssertionError("Unsafe deployment was allowed")
+            except RuntimeError as e:assert str(e)=="not flat"
+
+        # Full deploy sequencing with all external effects stubbed, including PM2.
+        calls=[]
+        pin="f"*40
+        def command(args,**_):
+            calls.append(tuple(args))
+            return ""
+        with patch.object(m,"preflight",side_effect=[state,state]) as p, \
+             patch.object(m,"stage_tests") as tests, \
+             patch.object(m,"acquire_stop_if_flat",return_value=True) as stop, \
+             patch.object(m,"check_runtime"), \
+             patch.object(m,"confirm_state"), \
+             patch.object(m,"coherent_backup",return_value=root/"before.db") as backup, \
+             patch.object(m,"freeze_required"), \
+             patch.object(m,"cmd",side_effect=command), \
+             patch.object(m,"git_head",return_value=pin), \
+             patch.object(m,"restart_with_feature") as restart, \
+             patch.object(m,"verify_health",return_value={"status":"ok"}), \
+             patch.object(m,"check_capture_root") as capture:
+            assert m.run(root,root/"review",pin,"deploy")==0
+            assert p.call_count==2 and tests.call_count==1
+            assert stop.call_count==1 and backup.call_count==1
+            restart.assert_called_once_with(True)
+            capture.assert_called_once_with(root)
+        assert ("git","merge","--ff-only",pin) in calls
+        assert ("pm2","save") in calls
+        assert not any(c[:2]==("git","reset") for c in calls)
+
+        # Explicit rollback with already stopped PM2 is safe; no second stop.
+        calls=[]
+        with patch.object(m,"preflight",return_value=state), \
+             patch.object(m,"pm2_process",return_value={"pm2_env":{"status":"stopped"}}), \
+             patch.object(m,"acquire_stop_if_flat",side_effect=AssertionError("PM2 already stopped")), \
+             patch.object(m,"check_runtime"), \
+             patch.object(m,"confirm_state"), \
+             patch.object(m,"coherent_backup",return_value=root/"rollback.db"), \
+             patch.object(m,"freeze_required"), \
+             patch.object(m,"cmd",side_effect=command), \
+             patch.object(m,"git_head",return_value=m.BASE), \
+             patch.object(m,"restart_with_feature") as restart, \
+             patch.object(m,"verify_health",return_value={"status":"ok"}):
+            assert m.run(root,root/"review",pin,"rollback")==0
+            restart.assert_called_once_with(False)
+        assert ("git","reset","--hard",m.BASE) in calls
+        assert ("pm2","save") in calls
+
+    # Never inherit live settings or a wallet seed from a root SSH shell.
+    with patch.dict(os.environ,{
+        "MODE":"AUTO","LIVE_TRADING":"true",
+        "TRADING_WALLET_SEED":"synthetic-secret-do-not-propagate",
+        "BOT_PAPER_PRIORITY_EXIT_MONITOR":"1",
+        "BOT_PAPER_B4_EVENT_CAPTURE":"0",
+        "HUNTERIX_ENABLE_DYNAMIC_MEME_DISCOVERY":"0"
+    }):
+        with patch.object(m.subprocess,"run") as sub:
+            sub.return_value.returncode=0
+            m.restart_with_feature(True)
+            kwargs=sub.call_args.kwargs
+            env=kwargs["env"]
+            assert env["MODE"]=="PAPER"
+            assert env["LIVE_TRADING"]=="false"
+            assert env["TRADING_WALLET_SEED"]==""
+            assert env["BOT_PAPER_PRIORITY_EXIT_MONITOR"]=="0"
+            assert env["BOT_PAPER_B4_EVENT_CAPTURE"]=="1"
+            assert "HUNTERIX_ENABLE_DYNAMIC_MEME_DISCOVERY" not in env
+            assert sub.call_args.args[0]==[
+                "pm2","restart",m.PM2_NAME,"--update-env"]
+    print("PASS B4 guarded release: private freeze, no-stop on unsafe preflight, status read-only, atomic-stop backup/git sequence, stopped PM2 rollback, and sanitized PM2 env")
+
+if __name__=="__main__":
+    run_tests()
