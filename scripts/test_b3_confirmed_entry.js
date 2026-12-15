@@ -85,6 +85,7 @@ try {
   // Same issue, later day episode: must not be reselected within same day.
   const dupeRaw=enc('GOOD'),dupeAt=start+120*min;
   event(dupeRaw,'rIssuerGood','GOOD',dupeAt,'burst_seen');
+  event(dupeRaw,'rIssuerGood','GOOD',dupeAt-90000,'meme_evidence_refreshed');
   reserve(dupeRaw,'rIssuerGood','GOOD',dupeAt-30000);
   feature('GOOD','rIssuerGood',dupeAt-15000);
   reserve(dupeRaw,'rIssuerGood','GOOD',dupeAt+3*min,2100,102000);
