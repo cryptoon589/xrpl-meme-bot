@@ -54,7 +54,8 @@ export class B4PaperEventJournal {
   private nFailures=0;
   private lastPrune=0;
 
-  constructor(root:string, opts?:{now?:()=>number; allowed?:()=>boolean}) {
+  private listener?: (type:string,at:number,data:Record<string,unknown>)=>void;
+  constructor(root:string, opts?:{listener?:(type:string,at:number,data:Record<string,unknown>)=>void; now?:()=>number; allowed?:()=>boolean}) {
     const base=path.resolve(root);
     const data=path.join(base,'data');
     // Refuse symlinked parent/target. Never follow an operator-provided
@@ -70,6 +71,7 @@ export class B4PaperEventJournal {
       if(!st.isDirectory()||st.isSymbolicLink())
         throw Error('B4 journal must not follow a symlink');
     }else fs.mkdirSync(this.dir,{mode:0o700});
+    this.listener=opts?.listener;
     this.now=opts?.now||Date.now;
     this.allowed=opts?.allowed||(()=>readPaperEntryFreeze(base).reason==='operator_freeze');
     this.recoverCurrentDayDedup();
@@ -122,6 +124,7 @@ export class B4PaperEventJournal {
         fs.writeSync(fd,entry);
       }finally{fs.closeSync(fd);}
       if(atMs-this.lastPrune>3600000)this.prune(atMs);
+      try{this.listener?.(type,atMs,data);}catch{this.listener=undefined;}
       return true;
     }catch {
       this.nFailures++;

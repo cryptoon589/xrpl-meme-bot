@@ -18,6 +18,7 @@ import http from 'http';
 import { readPaperEntryFreeze } from './risk/paperEntryFreeze';
 import { PAPER_STREAM_SHADOW_REASON, paperStreamShadowOnly } from './risk/paperStreamShadowOnly';
 import { AmmPressureEvidence } from './diagnostics/ammPressureEvidence';
+import { B5Observer } from './research/b5Observer';
 import { B4PaperEventJournal } from './research/b4PaperEventJournal';
 import { XRPLClient } from './xrpl/client';
 import { TokenDiscovery } from './scanner/tokenDiscovery';
@@ -205,7 +206,24 @@ async function main() {
       !paperTrader || paperTrader.getOpenPositions().length!==0)) {
     throw new Error('[B4Capture] strict opt-in requires frozen FLAT PAPER, no seed, shadow-only stream');
   }
+  const b5Allowed=()=>b4CaptureRequested && process.env.BOT_PAPER_B5_OBSERVE==='1' &&
+    config.mode==='PAPER' && process.env.LIVE_TRADING==='false' &&
+    !process.env.TRADING_WALLET_SEED && process.env.MAX_OPEN_TRADES==='0' &&
+    process.env.BOT_PAPER_STREAM_SHADOW_ONLY==='1' &&
+    process.env.BOT_PAPER_PRIORITY_EXIT_MONITOR==='0' &&
+    process.env.BOT_USE_RESERVE_QUOTES==='1' &&
+    readPaperEntryFreeze().reason==='operator_freeze' &&
+    !!paperTrader && paperTrader.getOpenPositions().length===0;
+  const b5=process.env.BOT_PAPER_B5_OBSERVE==='1' ? new B5Observer(process.cwd(),{
+    allowed:b5Allowed,
+    fetch:(currency,issuer)=>xrplClient.getAMMInfo({currency:'XRP'},{currency,issuer})
+  }):null;
+  if(b5){
+    setInterval(()=>{void b5.tick();},1000).unref();
+    info('[B5] targeted PAPER research enabled, separate observation journal');
+  }
   const b4Capture = b4CaptureRequested ? new B4PaperEventJournal(process.cwd(),{
+    listener:b5 ? (kind,at,row)=>b5.accept(kind,at,row) : undefined,
     allowed:()=>config.mode==='PAPER' &&
       process.env.LIVE_TRADING==='false' &&
       !process.env.TRADING_WALLET_SEED &&

@@ -24,6 +24,7 @@ on:
       - analysis/hunterix-b4-event-flow-probe-20261215
       - feature/hunterix-b4-paper-event-journal-20261215
       - release/hunterix-b4-capture-cutover-20261215
+      - feature/hunterix-b5-confirmation-outcomes-20261219
   pull_request:
     branches:
       - feature/hunterix-dynamic-meme-universe-20261121
@@ -110,6 +111,7 @@ jobs:
           node scripts/test_b4_capture_feasibility.js
           node scripts/test_b4_paper_event_journal.js
           node scripts/test_b4_recorded_events.js
+          node scripts/test_b5_observer.js
           node --check scripts/audit_b4_recorded_events.js
           node --check scripts/audit_b4_capture_feasibility.js
           node --check scripts/audit_b3_confirmed_entry.js
