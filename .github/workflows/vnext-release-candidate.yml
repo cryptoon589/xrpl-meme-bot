@@ -25,6 +25,7 @@ on:
       - feature/hunterix-b4-paper-event-journal-20261215
       - release/hunterix-b4-capture-cutover-20261215
       - feature/hunterix-b5-confirmation-outcomes-20261219
+      - release/hunterix-b5-observation-cutover-20261219
   pull_request:
     branches:
       - feature/hunterix-dynamic-meme-universe-20261121
@@ -147,6 +148,7 @@ jobs:
           python3 scripts/test_guarded_v214_issuer_movers_upgrade.py
           python3 scripts/test_guarded_v215_micro_observation_upgrade.py
           python3 scripts/test_guarded_b4_paper_capture_cutover.py
+          python3 scripts/test_guarded_b5_paper_cutover.py
           python3 -m py_compile scripts/guarded_b4_paper_capture_cutover.py
           python3 -m py_compile scripts/guarded_v215_micro_observation_upgrade.py
           python3 -m py_compile scripts/guarded_v214_issuer_movers_upgrade.py
