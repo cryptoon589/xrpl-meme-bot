@@ -27,6 +27,7 @@ on:
       - feature/hunterix-b5-confirmation-outcomes-20261219
       - release/hunterix-b5-observation-cutover-20261219
       - feature/hunterix-b53-repeat-coverage-20261220
+      - maintenance/hunterix-dependency-check-20261220
   pull_request:
     branches:
       - feature/hunterix-dynamic-meme-universe-20261121
@@ -41,6 +42,20 @@ jobs:
         with:
           node-version: '20'
           cache: npm
+      - name: Evaluate compatible updates in disposable checkout only
+        if: github.ref_name == 'maintenance/hunterix-dependency-check-20261220'
+        run: |
+          cp package-lock.json /tmp/original.json
+          npm audit fix --package-lock-only --ignore-scripts || true
+          node <<'JS'
+          const a=require('/tmp/original.json').packages,b=require('./package-lock.json').packages;
+          for (const key of new Set([...Object.keys(a),...Object.keys(b)])) {
+            if(JSON.stringify(a[key])===JSON.stringify(b[key])) continue;
+            const item=b[key];
+            if(item && (!item.resolved?.startsWith('https://registry.npmjs.org/') || !item.integrity)) throw Error('Unexpected package source');
+            console.log('LOCKCHANGE '+JSON.stringify([key,item??null]));
+          }
+          JS
       - name: Compile strict TypeScript
         run: |
           npm ci
