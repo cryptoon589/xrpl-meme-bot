@@ -28,6 +28,7 @@ on:
       - release/hunterix-b5-observation-cutover-20261219
       - feature/hunterix-b53-repeat-coverage-20261220
       - feature/hunterix-forward-evidence-20261220
+      - feature/hunterix-b6-offline-exits-20261220
   pull_request:
     branches:
       - feature/hunterix-dynamic-meme-universe-20261121
@@ -118,6 +119,7 @@ jobs:
           node scripts/test_b53_coverage.js
           node scripts/test_forward.js
           python3 scripts/test_forward_evidence.py
+          python3 scripts/test_b6_exit_study.py
           node scripts/test_forward_restore.js .
           python3 scripts/test_guarded_forward_cutover.py
           node --check scripts/audit_b4_recorded_events.js
