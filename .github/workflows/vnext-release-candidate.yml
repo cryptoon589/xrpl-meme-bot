@@ -46,13 +46,16 @@ jobs:
         if: github.ref_name == 'maintenance/hunterix-dependency-check-20261220'
         run: |
           cp package-lock.json /tmp/original.json
+          git grep -l 'node-telegram-bot-api' -- src scripts || true
+          npm pkg delete dependencies.node-telegram-bot-api devDependencies.@types/node-telegram-bot-api
+          npm install --package-lock-only --ignore-scripts
           npm audit fix --package-lock-only --ignore-scripts || true
           node <<'JS'
           const a=require('/tmp/original.json').packages,b=require('./package-lock.json').packages;
           for (const key of new Set([...Object.keys(a),...Object.keys(b)])) {
             if(JSON.stringify(a[key])===JSON.stringify(b[key])) continue;
             const item=b[key];
-            if(item && (!item.resolved?.startsWith('https://registry.npmjs.org/') || !item.integrity)) throw Error('Unexpected package source');
+            if(key && item && (!item.resolved?.startsWith('https://registry.npmjs.org/') || !item.integrity)) throw Error('Unexpected package source');
             console.log('LOCKCHANGE '+JSON.stringify([key,item??null]));
           }
           JS
