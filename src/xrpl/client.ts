@@ -412,7 +412,7 @@ export class XRPLClient {
     this.client.on('transaction', (tx) => {
       this.lastStreamTxAt = Date.now();
       this.rawTxCount++;
-        this.onResearchTransaction?.(tx);
+      this.onResearchTransaction?.(tx);
       diagnostics.recordRawTx();
       if (this.txHandler && XRPLClient.isRelevant(tx)) {
         this.filteredTxCount++;

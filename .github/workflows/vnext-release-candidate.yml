@@ -117,6 +117,7 @@ jobs:
           node scripts/test_b5_observer.js
           node scripts/test_b53_coverage.js
           node scripts/test_forward.js
+          python3 scripts/test_forward_evidence.py
           node --check scripts/audit_b4_recorded_events.js
           node --check scripts/audit_b4_capture_feasibility.js
           node --check scripts/audit_b3_confirmed_entry.js

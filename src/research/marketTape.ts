@@ -13,7 +13,7 @@ export function reserves(event:any){
     if(n?.LedgerEntryType==='AccountRoot'&&/^[A-Fa-f0-9]{64}$/.test(f?.AMMID)&&
        typeof f.Account==='string'&&n.PreviousFields?.Balance!==undefined)pools.set(f.Account,f);
   }
-  const rows=[];
+  const rows:{flow:NonNullable<ReturnType<typeof classifyValidatedAmmFlow>>;xrp:number;price:number}[]=[];
   if(!pools.size)return rows;
   for(const item of nodes){
     const n=item?.ModifiedNode,f=n?.FinalFields;
