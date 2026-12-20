@@ -37,6 +37,7 @@ export class XRPLClient {
   private isReconnecting = false; // single-entry guard
   private reconnectTimer: NodeJS.Timeout | null = null;
   private rawTxCount = 0;
+  onResearchTransaction?: (event:any)=>void;
   private filteredTxCount = 0;
   private lastLedgerAt = 0;
   private ledgerHandler?: (ledger: any) => void;
@@ -326,6 +327,7 @@ export class XRPLClient {
       stream.on('transaction', tx => {
         this.lastStreamTxAt = Date.now();
         this.rawTxCount++;
+        this.onResearchTransaction?.(tx);
         diagnostics.recordRawTx();
         if (this.txHandler && XRPLClient.isRelevant(tx)) {
           this.filteredTxCount++;
@@ -410,6 +412,7 @@ export class XRPLClient {
     this.client.on('transaction', (tx) => {
       this.lastStreamTxAt = Date.now();
       this.rawTxCount++;
+        this.onResearchTransaction?.(tx);
       diagnostics.recordRawTx();
       if (this.txHandler && XRPLClient.isRelevant(tx)) {
         this.filteredTxCount++;
@@ -536,3 +539,4 @@ export class XRPLClient {
 
   getClient(): Client | null { return this.client; }
 }
+

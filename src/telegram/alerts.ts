@@ -12,7 +12,7 @@
  *   bot_log                   — 6h/12h forwardable log for self-learning review
  */
 
-import TelegramBot from 'node-telegram-bot-api';
+import { TelegramSender } from './sender';
 import { AlertPayload } from '../types';
 import { BotConfig } from '../config';
 import { info, warn, debug } from '../utils/logger';
@@ -71,7 +71,7 @@ function pnlEmoji(xrp: number | null | undefined): string {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export class TelegramAlerter {
-  private bot: TelegramBot | null = null;
+  private bot: TelegramSender | null = null;
   private chatId: string = '';
   private allowedChatIds: Set<string> = new Set();
   private enabled: boolean = false;
@@ -85,7 +85,7 @@ export class TelegramAlerter {
   constructor(config: BotConfig) {
     if (config.telegramBotToken && config.telegramChatId) {
       try {
-        this.bot    = new TelegramBot(config.telegramBotToken, { polling: false });
+        this.bot    = new TelegramSender(config.telegramBotToken);
         this.chatId = config.telegramChatId;
         this.enabled = true;
 
@@ -518,3 +518,4 @@ export class TelegramAlerter {
     }
   }
 }
+

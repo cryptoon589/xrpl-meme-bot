@@ -1,3 +1,4 @@
+import { MarketTape } from './research/marketTape';
 /**
  * XRPL Meme Bot - Main Entry Point v1.3.0
  *
@@ -229,6 +230,13 @@ async function main() {
     onRecord:b53?(type,at,row)=>b53.baseline(type,at,row):undefined,
     fetch:(currency,issuer)=>xrplClient.getAMMInfo({currency:'XRP'},{currency,issuer})
   }):null;
+  if(b53){
+    const tape=new MarketTape(process.cwd(),()=>b5Allowed()&&process.env.BOT_PAPER_B53_COVERAGE==='1'&&
+      process.env.BOT_PAPER_MEME_ONLY==='1'&&process.env.BOT_PAPER_MEME_DISCOVERY==='1',
+      (raw,issuer)=>!manualBlacklist.isBlocked(decodeIssuedCurrencyName(raw)??raw,issuer,raw));
+    xrplClient.onResearchTransaction=event=>tape.observe(event);
+    setInterval(()=>tape.flush(),5000).unref();
+  }
   if(b53)info('[B53] repeat, small pool and untagged observation enabled');
   if(b5){
     setInterval(()=>{void b5.tick().then(()=>b53?.tick());},1000).unref();

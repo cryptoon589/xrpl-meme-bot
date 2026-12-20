@@ -11,6 +11,14 @@ type Track={id:string; entry:B4Quote; currency:string; issuer:string;
   decision:string; size:number; tokens:number; next:number; low:number|null; high:number|null};
 export class ObservationBudget {
   busy=false;
+  private recent?:{key:string;start:number;end:number;quote:B4Quote};
+  remember(key:string,start:number,end:number,quote:B4Quote){
+    this.recent={key,start,end,quote};
+  }
+  shared(key:string,due:number,now:number){
+    const r=this.recent;
+    return r&&r.key===key&&r.start>=due&&now>=r.end&&now-r.end<1500?r.quote:null;
+  }
   next=0;
   starts:number[]=[];
   extra:number[]=[];
@@ -60,7 +68,64 @@ export class B5Observer {
       const st=fs.lstatSync(dir);
       if(!st.isDirectory()||(dir===this.dir&&(st.mode&0o077)))throw Error('Unsafe B5 directory');
     }
-    this.log('session',{recovery:'previous windows not resumed'});
+    const recovered=this.restore();
+    this.log('session',{recovery:'future exit samples only',recovered});
+  }
+  private restore(){
+    const now=this.now();
+    const completed=new Map<string,Set<number>>();
+    let missed=0;
+    for(const delta of [2,1,0]){
+      const file=path.join(this.dir,new Date(now-delta*86400000).toISOString().slice(0,10)+'.jsonl');
+      if(!fs.existsSync(file))continue;
+      const st=fs.lstatSync(file);
+      if(!st.isFile()||st.nlink!==1||(st.mode&0o077)||st.size>4194304)throw Error('Unsafe observation history');
+      for(const line of fs.readFileSync(file,'utf8').split('\n')){
+        if(!line)continue;
+        const row=JSON.parse(line);
+        if(row.schema!==1||!Number.isSafeInteger(row.atMs)||row.atMs>now)throw Error('Invalid observation history');
+        if(row.type==='rpc'&&now-row.atMs<3600000){
+          this.budget.starts.push(row.atMs);
+          if(this.opts.experiment)this.budget.extra.push(row.atMs);
+          this.budget.next=Math.max(this.budget.next,row.atMs+2000);
+        }
+        if(row.type==='backoff')this.budget.next=Math.max(this.budget.next,row.atMs+120000);
+        if(row.type==='decision'){
+          const {id,entry,result}=row;
+          if(!['eligible','rejected'].includes(result.status)||result.reason==='no_valid_confirmation_within_90s')continue;
+          const [currency,issuer]=id.split(':');
+          if(!/^(?:[A-Za-z0-9]{3}|[A-Fa-f0-9]{40})$/.test(currency)||
+             !/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(issuer)||entry.source!=='amm'||
+             !Number.isSafeInteger(entry.observedAtMs)||entry.observedAtMs>row.atMs||
+             !Number.isFinite(entry.poolXRP)||entry.poolXRP<=0||!Number.isFinite(entry.poolTokens)||entry.poolTokens<=0||
+             !Number.isInteger(entry.tradingFeeUnits)||entry.tradingFeeUnits<0||entry.tradingFeeUnits>1000)
+            throw Error('Invalid saved decision');
+          if(now-entry.observedAtMs>86415000)continue;
+          const size=this.opts.experiment?Math.min(5,0.001*entry.poolXRP):B4_RULES.sizeXRP;
+          const tokens=swap(size,entry.poolXRP,entry.poolTokens,entry.tradingFeeUnits);
+          this.tracks.set(id,{id,currency,issuer,entry,size,tokens,decision:result.status,next:0,low:null,high:null});
+          completed.set(id,new Set());
+        }
+        const t=this.tracks.get(row.id);
+        if(!t)continue;
+        if(['estimate','missing','sampling'].includes(row.type)&&row.minutes!==undefined)
+          completed.get(row.id)?.add(row.minutes);
+        if(row.type==='estimate'){
+          t.low=row.sampledLowPct;t.high=row.sampledHighPct;
+        }
+        if(row.type==='capacity')this.tracks.delete(row.id);
+      }
+    }
+    for(const [id,t] of this.tracks){
+      while(t.next<horizons.length){
+        if(completed.get(id)?.has(horizons[t.next])){t.next++;continue;}
+        if(this.target(t)>=now)break;
+        this.log('missing',{id,minutes:horizons[t.next++],reason:'restart_gap'});missed++;
+      }
+      if(t.next===horizons.length)this.tracks.delete(id);
+    }
+    if(this.tracks.size>256)throw Error('Recovery capacity exceeded');
+    return {tracks:this.tracks.size,missed};
   }
   protected log(type:string,fields:Record<string,unknown>){
     const atMs=this.now();
@@ -124,6 +189,10 @@ export class B5Observer {
         if(t.next===horizons.length)this.tracks.delete(id);
         else if(now>=this.target(t)&&(!due||this.target(t)<this.target(due)))due=t;
       }
+      if(due&&!candidate){
+        const reusable=this.budget.shared(due.currency+':'+due.issuer,this.target(due),now);
+        if(reusable){await this.sample(due,reusable);return;}
+      }
       if(!ready||(!candidate&&!due))return;
       this.budget.begin(now,!!this.opts.experiment);
       try{
@@ -136,17 +205,21 @@ export class B5Observer {
   private async quote(currency:string,issuer:string):Promise<B4Quote|null>{
     if(this.opts.permit&&!this.opts.permit(currency,issuer))return null;
     const start=this.now();
+    this.log('rpc',{currency,issuer});
     let raw:any;
     try{raw=await this.opts.fetch(currency,issuer);}catch{raw=null;}
     const at=this.now();
     if(!raw||at-start>15000||at<start){
+      this.log('backoff',{currency,issuer});
       this.budget.next=at+120000;
       return null;
     }
     if(!Number.isInteger(raw.trading_fee))return null;
     const p=parseXrpIssuedAmm(raw,currency,issuer);
-    return p?{source:'amm',observedAtMs:at,poolXRP:p.poolXRP,
+    const q:B4Quote|null=p?{source:'amm',observedAtMs:at,poolXRP:p.poolXRP,
       poolTokens:p.poolTokens,tradingFeeUnits:p.tradingFeeUnits}:null;
+    if(q)this.budget.remember(currency+':'+issuer,start,at,q);
+    return q;
   }
   private async confirm(w:Watch){
     const {signalId:id,rawCurrency:currency,issuer}=w.signal;
@@ -166,9 +239,10 @@ export class B5Observer {
     const tokens=swap(size,entry.poolXRP,entry.poolTokens,entry.tradingFeeUnits);
     this.tracks.set(id,{id,currency,issuer,entry,size,tokens,decision:result.status,next:0,low:null,high:null});
   }
-  private async sample(t:Track){
+  private async sample(t:Track,shared?:B4Quote){
     const due=this.target(t),minutes=horizons[t.next++];
-    const q=await this.quote(t.currency,t.issuer);
+    this.log('sampling',{id:t.id,minutes,shared:!!shared});
+    const q=shared??await this.quote(t.currency,t.issuer);
     if(!this.safe())return;
     const base={id:t.id,minutes,due,decision:t.decision};
     if(!q||q.observedAtMs>due+15000||q.observedAtMs<due){

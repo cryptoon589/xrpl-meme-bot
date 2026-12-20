@@ -27,6 +27,7 @@ on:
       - feature/hunterix-b5-confirmation-outcomes-20261219
       - release/hunterix-b5-observation-cutover-20261219
       - feature/hunterix-b53-repeat-coverage-20261220
+      - feature/hunterix-forward-evidence-20261220
   pull_request:
     branches:
       - feature/hunterix-dynamic-meme-universe-20261121
@@ -115,6 +116,7 @@ jobs:
           node scripts/test_b4_recorded_events.js
           node scripts/test_b5_observer.js
           node scripts/test_b53_coverage.js
+          node scripts/test_forward.js
           node --check scripts/audit_b4_recorded_events.js
           node --check scripts/audit_b4_capture_feasibility.js
           node --check scripts/audit_b3_confirmed_entry.js
