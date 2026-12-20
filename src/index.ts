@@ -18,7 +18,9 @@ import http from 'http';
 import { readPaperEntryFreeze } from './risk/paperEntryFreeze';
 import { PAPER_STREAM_SHADOW_REASON, paperStreamShadowOnly } from './risk/paperStreamShadowOnly';
 import { AmmPressureEvidence } from './diagnostics/ammPressureEvidence';
-import { B5Observer } from './research/b5Observer';
+import { B53Coverage } from './research/b53Coverage';
+import type { B4Signal } from './research/b4EarlyFlowProbe';
+import { B5Observer, ObservationBudget } from './research/b5Observer';
 import { B4PaperEventJournal } from './research/b4PaperEventJournal';
 import { XRPLClient } from './xrpl/client';
 import { TokenDiscovery } from './scanner/tokenDiscovery';
@@ -214,12 +216,22 @@ async function main() {
     process.env.BOT_USE_RESERVE_QUOTES==='1' &&
     readPaperEntryFreeze().reason==='operator_freeze' &&
     !!paperTrader && paperTrader.getOpenPositions().length===0;
-  const b5=process.env.BOT_PAPER_B5_OBSERVE==='1' ? new B5Observer(process.cwd(),{
-    allowed:b5Allowed,
+  const researchBudget=new ObservationBudget();
+  const b53=process.env.BOT_PAPER_B53_COVERAGE==='1' ? new B53Coverage(process.cwd(),{
+    budget:researchBudget,
+    allowed:()=>b5Allowed()&&process.env.BOT_PAPER_B53_COVERAGE==='1'&&
+      process.env.BOT_PAPER_MEME_ONLY==='1'&&process.env.BOT_PAPER_MEME_DISCOVERY==='1',
+    permit:(raw,issuer)=>!manualBlacklist.isBlocked(decodeIssuedCurrencyName(raw)??raw,issuer,raw),
     fetch:(currency,issuer)=>xrplClient.getAMMInfo({currency:'XRP'},{currency,issuer})
   }):null;
+  const b5=process.env.BOT_PAPER_B5_OBSERVE==='1' ? new B5Observer(process.cwd(),{
+    allowed:b5Allowed,budget:researchBudget,
+    onRecord:b53?(type,at,row)=>b53.baseline(type,at,row):undefined,
+    fetch:(currency,issuer)=>xrplClient.getAMMInfo({currency:'XRP'},{currency,issuer})
+  }):null;
+  if(b53)info('[B53] repeat, small pool and untagged observation enabled');
   if(b5){
-    setInterval(()=>{void b5.tick();},1000).unref();
+    setInterval(()=>{void b5.tick().then(()=>b53?.tick());},1000).unref();
     info('[B5] targeted PAPER research enabled, separate observation journal');
   }
   const b4Capture = b4CaptureRequested ? new B4PaperEventJournal(process.cwd(),{
@@ -230,6 +242,13 @@ async function main() {
       readPaperEntryFreeze().reason==='operator_freeze' &&
       !!paperTrader && paperTrader.getOpenPositions().length===0,
   }) : null;
+  function observeCandidate(signal:B4Signal,gate=true){
+    const {rawCurrency,issuer,signalAtMs}=signal;
+    const tagged=dynamicMemeUniverse.hasIssue(rawCurrency,issuer);
+    const recorded=tagged&&gate&&b4Capture&&b4Capture.observeSignal({...signal});
+    b53?.candidate(signal,tagged,recorded?
+      rawCurrency+':'+issuer+':'+new Date(signalAtMs).toISOString().slice(0,10):undefined,gate);
+  }
   if(b4Capture){
     ammPriceFetcher.onFreshAmmQuote=(rawCurrency,issuer,q)=>{
       // Passive: called on pre-existing AMM fetch success only, never on a
@@ -279,6 +298,7 @@ async function main() {
         // aggregation into 15-minute DB breadcrumbs. Keep only if explicitly
         // opted in; this cannot alter BURST/legacy buy pressure or PAPER.
         b4Capture?.observeValidatedFlow(flow,now);
+        b53?.flow(flow,now);
         const newSnap=ammPressureEvidence.snapshot(flow.rawCurrency,flow.issuer,now);
         const oldSnap=buyPressureTracker.getSnapshot(flow.rawCurrency,flow.issuer);
         const detail='AMM5m in='+newSnap.inflows+' out='+newSnap.outflows+
@@ -334,9 +354,9 @@ async function main() {
         eventType:'burst_seen',source:'burst',priceXRP,
         detail:'poolXRP='+poolXrpReserve.toFixed(2)});
       if (isBlocklistedToken(currency, issuer, rawCurrency)) { debug(`Burst skipped — blocklisted: ${currency}`); return; }
-      if(b4Capture && dynamicMemeUniverse.hasIssue(rawCurrency||currency,issuer)){
+      if(b4Capture){
         const signalAtMs=Date.now();
-        b4Capture.observeSignal({
+        observeCandidate({
           rawCurrency:rawCurrency||currency,issuer,source:'burst_seen',signalAtMs,
           signalQuote:{source:reserveQuote?.priceSource||'orderbook',
             observedAtMs:reserveQuote?.priceObservedAtMs||0,
@@ -577,16 +597,17 @@ async function main() {
 
         // A recorded momentum signal is a pre-existing callback, not a B4
         // entry decision. Journal only tagged, B2-like pressure and AMM quote.
-        if(b4Capture && dynamicMemeUniverse.hasIssue(currency,issuer) &&
+        if(b4Capture){
+          const gate=
            snap.uniqueBuyers>=2 && snap.buyCount>=2 &&
            snap.buyVolumeXRP>=10 &&
-           snap.buyVolumeXRP>=1.25*Math.max(1,snap.sellVolumeXRP)){
-          b4Capture.observeSignal({
+           snap.buyVolumeXRP>=1.25*Math.max(1,snap.sellVolumeXRP);
+          observeCandidate({
             rawCurrency:currency,issuer,source:'momentum_seen',signalAtMs:Date.now(),
             signalQuote:{source:ammPrice.source,observedAtMs:ammPrice.observedAtMs||0,
               poolXRP:ammPrice.poolXRP,poolTokens:ammPrice.poolTokens,
               tradingFeeUnits:ammPrice.tradingFee}
-          });
+          },gate);
         }
 
         // Check whale presence in stream buyers
@@ -2238,3 +2259,4 @@ main().catch((err) => {
   error(`Fatal startup error: ${err}`);
   process.exit(1);
 });
+

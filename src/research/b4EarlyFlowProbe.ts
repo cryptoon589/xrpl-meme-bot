@@ -71,7 +71,7 @@ export class B4EarlyFlowProbe {
   private readonly hashes=new Set<string>();
   private decided: B4Outcome | null=null;
   private lastAt: number;
-  constructor(private readonly signal: B4Signal) {
+  constructor(private readonly signal: B4Signal, private readonly smallPool=false) {
     if (!signal.rawCurrency || !signal.issuer ||
         !['burst_seen','momentum_seen'].includes(signal.source) ||
         !Number.isSafeInteger(signal.signalAtMs) || signal.signalAtMs<=0 ||
@@ -131,9 +131,12 @@ export class B4EarlyFlowProbe {
       return this.decided=result('rejected','no_valid_confirmation_within_90s');
     if(age<B4_RULES.minObserveMs)
       return result('pending','waiting_for_30s_window');
+    // Only the separate B5.3 small-pool study opts into relative pressure.
+    const minGross=this.smallPool?10:B4_RULES.minInflowsXRP;
+    const minNet=this.smallPool?Math.max(8,0.01*this.signal.signalQuote.poolXRP):B4_RULES.minNetInflowXRP;
     if(s.n<B4_RULES.minDistinctInflowTxs ||
-       s.buy<B4_RULES.minInflowsXRP ||
-       s.buy-s.sell<B4_RULES.minNetInflowXRP ||
+       s.buy<minGross ||
+       s.buy-s.sell<minNet ||
        s.sell>B4_RULES.maxOutflowFractionOfInflows*s.buy)
       return result('pending','insufficient_validated_amm_inflow');
     if(!validQuote(quote) || quote.observedAtMs>atMs ||
@@ -144,7 +147,7 @@ export class B4EarlyFlowProbe {
     const base=this.signal.signalQuote;
     const move=100*((quote.poolXRP/quote.poolTokens)/
       (base.poolXRP/base.poolTokens)-1);
-    if(quote.poolXRP<B4_RULES.minXrpReserve ||
+    if(quote.poolXRP<(this.smallPool?100:B4_RULES.minXrpReserve) ||
        quote.poolXRP/base.poolXRP<B4_RULES.minReserveRetention)
       return this.decided=result('rejected','depth_or_liquidity_retention_failed',move);
     if(!Number.isFinite(move)||move<B4_RULES.minPriceMovePct ||
@@ -167,3 +170,4 @@ export class B4FirstSignalPerIssueDay {
     return probe;
   }
 }
+

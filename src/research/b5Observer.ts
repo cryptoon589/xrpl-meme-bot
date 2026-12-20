@@ -5,11 +5,31 @@ import { parseXrpIssuedAmm } from '../market/parseIssuedAmm';
 import type { ValidatedAmmFlow } from '../diagnostics/xrplAmmFlowEvidence';
 
 const horizons=[1,5,15,30,60,240,1440];
-type Signal=B4Signal & {signalId:string};
+type Signal=B4Signal & {signalId:string; smallPool?:boolean};
 type Watch={signal:Signal; probe:B4EarlyFlowProbe; attempted:boolean; version:number};
 type Track={id:string; entry:B4Quote; currency:string; issuer:string;
-  decision:string; tokens:number; next:number; low:number|null; high:number|null};
-type Options={allowed:()=>boolean; now?:()=>number;
+  decision:string; size:number; tokens:number; next:number; low:number|null; high:number|null};
+export class ObservationBudget {
+  busy=false;
+  next=0;
+  starts:number[]=[];
+  extra:number[]=[];
+  ready(now:number,extra:boolean){
+    this.starts=this.starts.filter(t=>now-t<3600000);
+    this.extra=this.extra.filter(t=>now-t<3600000);
+    return !this.busy&&now>=this.next&&this.starts.length<60&&(!extra||this.extra.length<24);
+  }
+  begin(now:number,extra:boolean){
+    this.busy=true;
+    this.next=now+2000;
+    this.starts.push(now);
+    if(extra)this.extra.push(now);
+  }
+}
+
+export type Options={budget?:ObservationBudget; experiment?:boolean;
+  onRecord?:(type:string,at:number,fields:Record<string,unknown>)=>void;
+  permit?:(currency:string,issuer:string)=>boolean;allowed:()=>boolean; now?:()=>number;
   fetch:(currency:string,issuer:string)=>Promise<unknown>};
 
 // Reserve estimates only. No issuer transfer fees, wallet constraints,
@@ -24,17 +44,17 @@ function swap(input:number,x:number,y:number,fee:number){
 export class B5Observer {
   private watches=new Map<string,Watch>();
   private tracks=new Map<string,Track>();
-  private busy=false;
+  private budget:ObservationBudget;
   private stopped=false;
-  private nextRpc=0;
-  private starts:number[]=[];
+
   private dir:string;
   private now:()=>number;
   constructor(root:string,private opts:Options){
     if(!opts.allowed())throw Error('B5 requires frozen flat PAPER');
+    this.budget=opts.budget??new ObservationBudget();
     this.now=opts.now||Date.now;
     const data=path.resolve(root,'data');
-    this.dir=path.join(data,'b5-observations');
+    this.dir=path.join(data,opts.experiment?'b53-observations':'b5-observations');
     for(const dir of [data,this.dir]){
       if(!fs.existsSync(dir))fs.mkdirSync(dir,{mode:0o700});
       const st=fs.lstatSync(dir);
@@ -42,7 +62,7 @@ export class B5Observer {
     }
     this.log('session',{recovery:'previous windows not resumed'});
   }
-  private log(type:string,fields:Record<string,unknown>){
+  protected log(type:string,fields:Record<string,unknown>){
     const atMs=this.now();
     const file=path.join(this.dir,new Date(atMs).toISOString().slice(0,10)+'.jsonl');
     const line=JSON.stringify({schema:1,type,atMs,...fields})+'\n';
@@ -54,14 +74,15 @@ export class B5Observer {
         throw Error('Unsafe or full B5 journal');
       if(fs.writeSync(fd,line)!==Buffer.byteLength(line))throw Error('short write');
     }finally{fs.closeSync(fd);}
+    try{this.opts.onRecord?.(type,atMs,fields);}catch{ /* never disable baseline for an external listener */ }
   }
-  private safe(){
+  protected safe(){
     if(!this.stopped&&!this.opts.allowed())this.stopped=true;
     return !this.stopped;
   }
-  private fail(){
+  protected fail(){
     this.stopped=true;
-    console.error('[B5] disabled after observer failure');
+    console.error(this.opts.experiment?'[B53] observer failure':'[B5] disabled after observer failure');
   }
   // Only receive successful B4 journal appends. No network work in this callback.
   accept(type:string,at:number,row:Record<string,unknown>){
@@ -72,7 +93,7 @@ export class B5Observer {
         if(this.watches.has(id)||this.tracks.has(id))return;
         if(this.watches.size>=128){this.log('capacity',{id});return;}
         const signal=row as unknown as Signal;
-        this.watches.set(id,{signal,probe:new B4EarlyFlowProbe(signal),attempted:false,version:0});
+        this.watches.set(id,{signal,probe:new B4EarlyFlowProbe(signal,!!this.opts.experiment&&signal.smallPool===true),attempted:false,version:0});
         this.log('watch',{id,signal});
       }else {
         const w=this.watches.get(id);
@@ -82,14 +103,13 @@ export class B5Observer {
   }
   async tick(){
     try{
-      if(this.busy||!this.safe())return;
+      if(this.budget.busy||!this.safe())return;
       const now=this.now();
-      this.starts=this.starts.filter(t=>now-t<3600000);
-      const ready=now>=this.nextRpc&&this.starts.length<60;
+      const ready=this.budget.ready(now,!!this.opts.experiment);
       let candidate:Watch|undefined;
       for(const [id,w] of this.watches){
         if(now>w.signal.signalAtMs+B4_RULES.maxObserveMs){
-          this.log('expired',{id,reason:w.attempted?'rpc_budget_or_delay':'no_observed_qualifying_flow'});
+          this.log('expired',{id,...(this.opts.experiment?{final:w.probe.evaluate(now,null)}:{}),reason:w.attempted?'rpc_budget_or_delay':'no_observed_qualifying_flow'});
           this.watches.delete(id);
         }else if(w.probe.evaluate(now,null).reason==='waiting_for_fresh_post_flow_amm_quote'){
           w.attempted=true;
@@ -105,23 +125,22 @@ export class B5Observer {
         else if(now>=this.target(t)&&(!due||this.target(t)<this.target(due)))due=t;
       }
       if(!ready||(!candidate&&!due))return;
-      this.busy=true;
-      this.nextRpc=now+2000;
-      this.starts.push(now);
+      this.budget.begin(now,!!this.opts.experiment);
       try{
         if(candidate)await this.confirm(candidate);
         else if(due)await this.sample(due);
-      }finally{this.busy=false;}
+      }finally{this.budget.busy=false;}
     }catch{this.fail();}
   }
   private target(t:Track){return t.entry.observedAtMs+horizons[t.next]*60000;}
   private async quote(currency:string,issuer:string):Promise<B4Quote|null>{
+    if(this.opts.permit&&!this.opts.permit(currency,issuer))return null;
     const start=this.now();
     let raw:any;
     try{raw=await this.opts.fetch(currency,issuer);}catch{raw=null;}
     const at=this.now();
     if(!raw||at-start>15000||at<start){
-      this.nextRpc=at+120000;
+      this.budget.next=at+120000;
       return null;
     }
     if(!Number.isInteger(raw.trading_fee))return null;
@@ -143,8 +162,9 @@ export class B5Observer {
     this.log('decision',{id,entry,result});
     if(result.status==='pending'||result.reason==='no_valid_confirmation_within_90s')return;
     if(this.tracks.size>=256){this.log('capacity',{id});return;}
-    const tokens=swap(B4_RULES.sizeXRP,entry.poolXRP,entry.poolTokens,entry.tradingFeeUnits);
-    this.tracks.set(id,{id,currency,issuer,entry,tokens,decision:result.status,next:0,low:null,high:null});
+    const size=this.opts.experiment?Math.min(5,0.001*entry.poolXRP):B4_RULES.sizeXRP;
+    const tokens=swap(size,entry.poolXRP,entry.poolTokens,entry.tradingFeeUnits);
+    this.tracks.set(id,{id,currency,issuer,entry,size,tokens,decision:result.status,next:0,low:null,high:null});
   }
   private async sample(t:Track){
     const due=this.target(t),minutes=horizons[t.next++];
@@ -155,10 +175,10 @@ export class B5Observer {
       this.log('missing',{...base,reason:'exit_unavailable_or_late'});return;
     }
     const xrp=swap(t.tokens,q.poolTokens,q.poolXRP,q.tradingFeeUnits);
-    const pct=100*(xrp/B4_RULES.sizeXRP-1);
+    const pct=100*(xrp/t.size-1);
     t.low=Math.min(t.low??pct,pct);
     t.high=Math.max(t.high??pct,pct);
-    this.log('estimate',{...base,quote:q,sizeXRP:B4_RULES.sizeXRP,tokens:t.tokens,
+    this.log('estimate',{...base,quote:q,sizeXRP:t.size,tokens:t.tokens,
       exitXRP:xrp,returnPct:pct,sampledLowPct:t.low,sampledHighPct:t.high,
       reserveChangePct:100*(q.poolXRP/t.entry.poolXRP-1)});
   }
