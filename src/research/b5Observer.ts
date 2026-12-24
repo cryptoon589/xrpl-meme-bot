@@ -1,3 +1,4 @@
+import type { B7Paper } from './b7Paper';
 import fs from 'node:fs';
 import path from 'node:path';
 import { B4EarlyFlowProbe, B4_RULES, B4Quote, B4Signal } from './b4EarlyFlowProbe';
@@ -6,7 +7,7 @@ import type { ValidatedAmmFlow } from '../diagnostics/xrplAmmFlowEvidence';
 
 const horizons=[1,5,15,30,60,240,1440];
 type Signal=B4Signal & {signalId:string; smallPool?:boolean};
-type Watch={signal:Signal; probe:B4EarlyFlowProbe; attempted:boolean; version:number};
+type Watch={signal:Signal; probe:B4EarlyFlowProbe; attempted:boolean; retries?:number; version:number};
 type Track={id:string; entry:B4Quote; currency:string; issuer:string;
   decision:string; size:number; tokens:number; next:number; low:number|null; high:number|null};
 export class ObservationBudget {
@@ -35,7 +36,7 @@ export class ObservationBudget {
   }
 }
 
-export type Options={budget?:ObservationBudget; experiment?:boolean;
+export type Options={b7?:B7Paper; budget?:ObservationBudget; experiment?:boolean;
   onRecord?:(type:string,at:number,fields:Record<string,unknown>)=>void;
   permit?:(currency:string,issuer:string)=>boolean;allowed:()=>boolean; now?:()=>number;
   fetch:(currency:string,issuer:string)=>Promise<unknown>};
@@ -193,11 +194,17 @@ export class B5Observer {
         const reusable=this.budget.shared(due.currency+':'+due.issuer,this.target(due),now);
         if(reusable){await this.sample(due,reusable);return;}
       }
-      if(!ready||(!candidate&&!due))return;
+      const monitor=this.opts.b7?.due();
+      if(!ready||(!candidate&&!due&&!monitor))return;
       this.budget.begin(now,!!this.opts.experiment);
       try{
         if(candidate)await this.confirm(candidate);
         else if(due)await this.sample(due);
+        else if(monitor){
+          const [raw,issuer]=monitor.split(':');
+          const quote=await this.quote(raw,issuer);
+          if(this.safe())this.opts.b7?.sample(monitor,quote);
+        }
       }finally{this.budget.busy=false;}
     }catch{this.fail();}
   }
@@ -228,11 +235,18 @@ export class B5Observer {
     this.log('request',{id,trigger});
     const entry=await this.quote(currency,issuer);
     if(!this.safe())return;
+    if(this.opts.b7&&id.split(':')[3]==='B'&&entry&&version!==w.version&&
+        (w.retries??0)<2&&this.now()<w.signal.signalAtMs+B4_RULES.maxObserveMs){
+      w.retries=(w.retries??0)+1;
+      this.log('retry',{id,attempt:w.retries,reason:'flow_changed_during_request'});
+      return;
+    }
     this.watches.delete(id);
     if(version!==w.version){this.log('missing',{id,reason:'flow_changed_during_request'});return;}
     if(!entry){this.log('missing',{id,reason:'confirmation_unavailable'});return;}
     const result=w.probe.evaluate(entry.observedAtMs,entry);
     this.log('decision',{id,entry,result});
+    if(result.status==='eligible')this.opts.b7?.enter(id,entry);
     if(result.status==='pending'||result.reason==='no_valid_confirmation_within_90s')return;
     if(this.tracks.size>=256){this.log('capacity',{id});return;}
     const size=this.opts.experiment?Math.min(5,0.001*entry.poolXRP):B4_RULES.sizeXRP;
@@ -248,6 +262,8 @@ export class B5Observer {
     if(!q||q.observedAtMs>due+15000||q.observedAtMs<due){
       this.log('missing',{...base,reason:'exit_unavailable_or_late'});return;
     }
+    const monitor=this.opts.b7?.due();
+    if(!shared&&monitor&&monitor===t.id)this.opts.b7?.sample(monitor,q);
     const xrp=swap(t.tokens,q.poolTokens,q.poolXRP,q.tradingFeeUnits);
     const pct=100*(xrp/t.size-1);
     t.low=Math.min(t.low??pct,pct);

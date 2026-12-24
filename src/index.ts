@@ -1,3 +1,4 @@
+import { B7Paper } from './research/b7Paper';
 import { MarketTape } from './research/marketTape';
 /**
  * XRPL Meme Bot - Main Entry Point v1.3.0
@@ -218,8 +219,16 @@ async function main() {
     readPaperEntryFreeze().reason==='operator_freeze' &&
     !!paperTrader && paperTrader.getOpenPositions().length===0;
   const researchBudget=new ObservationBudget();
+  const b7=process.env.BOT_PAPER_B7_SHADOW==='1'?new B7Paper(process.cwd(),{
+    allowed:()=>b5Allowed()&&process.env.BOT_PAPER_B7_SHADOW==='1'&&
+      process.env.BOT_PAPER_B53_COVERAGE==='1'&&process.env.BOT_PAPER_MEME_ONLY==='1'&&
+      process.env.BOT_PAPER_MEME_DISCOVERY==='1',
+    tagged:(raw,issuer)=>dynamicMemeUniverse.hasIssue(raw,issuer)&&
+      !manualBlacklist.isBlocked(decodeIssuedCurrencyName(raw)??raw,issuer,raw)
+  }):undefined;
+  if(b7)info('[B7] isolated repeat simulation enabled, frozen PAPER');
   const b53=process.env.BOT_PAPER_B53_COVERAGE==='1' ? new B53Coverage(process.cwd(),{
-    budget:researchBudget,
+    b7,budget:researchBudget,
     allowed:()=>b5Allowed()&&process.env.BOT_PAPER_B53_COVERAGE==='1'&&
       process.env.BOT_PAPER_MEME_ONLY==='1'&&process.env.BOT_PAPER_MEME_DISCOVERY==='1',
     permit:(raw,issuer)=>!manualBlacklist.isBlocked(decodeIssuedCurrencyName(raw)??raw,issuer,raw),

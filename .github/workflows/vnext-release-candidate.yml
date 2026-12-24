@@ -29,6 +29,7 @@ on:
       - feature/hunterix-b53-repeat-coverage-20261220
       - feature/hunterix-forward-evidence-20261220
       - feature/hunterix-b6-offline-exits-20261220
+      - feature/hunterix-b7-paper-20261224
   pull_request:
     branches:
       - feature/hunterix-dynamic-meme-universe-20261121
@@ -116,6 +117,7 @@ jobs:
           node scripts/test_b4_paper_event_journal.js
           node scripts/test_b4_recorded_events.js
           node scripts/test_b5_observer.js
+          node scripts/test_b7_paper.js
           node scripts/test_b53_coverage.js
           node scripts/test_forward.js
           python3 scripts/test_forward_evidence.py
