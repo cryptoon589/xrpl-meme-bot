@@ -30,6 +30,7 @@ on:
       - feature/hunterix-forward-evidence-20261220
       - feature/hunterix-b6-offline-exits-20261220
       - feature/hunterix-b7-paper-20261224
+      - release/hunterix-b7-shadow-20261224
   pull_request:
     branches:
       - feature/hunterix-dynamic-meme-universe-20261121
@@ -124,6 +125,7 @@ jobs:
           python3 scripts/test_b6_exit_study.py
           node scripts/test_forward_restore.js .
           python3 scripts/test_guarded_forward_cutover.py
+          python3 scripts/test_guarded_b7_cutover.py
           node --check scripts/audit_b4_recorded_events.js
           node --check scripts/audit_b4_capture_feasibility.js
           node --check scripts/audit_b3_confirmed_entry.js
