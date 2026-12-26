@@ -33,6 +33,7 @@ on:
       - release/hunterix-b7-shadow-20261224
       - feature/hunterix-b71-monitor-20261225
       - release/hunterix-b71-monitor-20261225
+      - analysis/hunterix-b72-portfolio-20261225
   pull_request:
     branches:
       - feature/hunterix-dynamic-meme-universe-20261121
@@ -129,6 +130,7 @@ jobs:
           python3 scripts/test_guarded_forward_cutover.py
           python3 scripts/test_guarded_b7_cutover.py
           python3 scripts/test_guarded_b71_cutover.py
+          node scripts/test_b72_report.js
           node --check scripts/audit_b4_recorded_events.js
           node --check scripts/audit_b4_capture_feasibility.js
           node --check scripts/audit_b3_confirmed_entry.js
