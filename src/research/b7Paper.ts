@@ -127,6 +127,9 @@ export class B7Paper {
       this.record({at:this.clock(),id,kind:skip?'skip':'entry',quote:q});
     }catch{this.fail();}
   }
+  dueAt(){
+    return this.open?.next;
+  }
   due(){
     if(this.safe()&&this.open&&this.clock()>=this.open.next)return this.open.id;
     return undefined;

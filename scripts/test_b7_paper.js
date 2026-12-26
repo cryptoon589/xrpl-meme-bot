@@ -36,12 +36,64 @@ async function retry(limit){
     assert.equal(s.rows()[0].position.cost,2);
     s.time+=180000;
     budget.extra=Array(24).fill(s.time);
-    await b.tick();assert.equal(calls,3);
-    budget.extra=[];await b.tick();assert.equal(calls,4);
+    await b.tick();assert.equal(calls,4);
+    assert.equal(budget.extra.length,24);
+    assert.equal(budget.monitors.length,1);
     assert.equal(s.rows().at(-1).action,'mark');
   }
 }
+async function priority(){
+  const s=setup();
+  const budget=new ObservationBudget(),b7=s.load();
+  let calls=0;
+  const opts={...s.cfg,budget,b7,permit:()=>true,fetch:async()=>{
+    calls++;
+    return {amount:'2000000000',amount2:{currency:rawCurrency,issuer,value:'100000'},trading_fee:500};
+  }};
+  b7.enter(id,s.q());
+  s.time+=180000;b7.sample(id,s.q(2300));
+  s.time+=180000;b7.sample(id,s.q(2000));
+  assert.equal(s.rows().at(-1).action,'trigger_trailing_exit');
+  s.time+=2000;
+  const b=new B53Coverage(s.dir,opts);
+  budget.extra=Array(24).fill(s.time);
+  budget.starts=Array(29).fill(s.time);
+  await Promise.all([b.monitorFirst(),b.tick()]);
+  assert.equal(calls,1);
+  assert.equal(s.rows().at(-1).action,'trailing_exit');
+  assert.equal(budget.starts.length,30);
+  assert.equal(budget.extra.length,24);
+  const recovered=new ObservationBudget();
+  new B53Coverage(s.dir,{...opts,budget:recovered,b7:s.load()});
+  assert.equal(recovered.starts.length,1);
+  assert.equal(recovered.monitors.length,1);
+  assert.equal(recovered.extra.length,0);
+  assert.equal(recovered.ready(s.time,false,true),false);
+  const next=id+'2';
+  b7.enter(next,s.q());
+  s.time+=211000;
+  budget.starts=Array(37).fill(s.time);
+  assert.equal(budget.ready(s.time,false),false);
+  assert.equal(budget.ready(s.time,false,true),true);
+  budget.starts=Array(60).fill(s.time);
+  await b.tick();await b.tick();
+  assert.equal(calls,1);
+  const journal=fs.readFileSync(path.join(s.dir,'data/b53-observations/2026-12-24.jsonl'),'utf8');
+  assert.equal(journal.split('monitor_overdue').length,2);
+  assert(journal.includes('global_cap'));
+  budget.starts.shift();
+  budget.next=s.time+120000;
+  await b.tick();assert.equal(calls,1);
+  s.time+=120000;await b.tick();assert.equal(calls,2);
+  assert.equal(budget.starts.length,60);
+  s.time+=3600000;
+  assert(budget.ready(s.time,true));
+  assert.equal(budget.monitors.length,0);
+  assert.equal(budget.starts.length,0);
+  console.log('PASS B7.1 saturated experiments, trailing exit, restart, watchdog, spacing, backoff and global cap');
+}
 async function run(){
+  await priority();
   await retry(2);await retry(3);
   const s=setup();
   let b=s.load();

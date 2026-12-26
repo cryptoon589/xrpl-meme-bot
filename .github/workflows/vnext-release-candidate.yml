@@ -31,6 +31,7 @@ on:
       - feature/hunterix-b6-offline-exits-20261220
       - feature/hunterix-b7-paper-20261224
       - release/hunterix-b7-shadow-20261224
+      - feature/hunterix-b71-monitor-20261225
   pull_request:
     branches:
       - feature/hunterix-dynamic-meme-universe-20261121

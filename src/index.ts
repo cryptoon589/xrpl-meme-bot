@@ -248,7 +248,10 @@ async function main() {
   }
   if(b53)info('[B53] repeat, small pool and untagged observation enabled');
   if(b5){
-    setInterval(()=>{void b5.tick().then(()=>b53?.tick());},1000).unref();
+    setInterval(()=>{
+      const first=b7&&b53?b53.monitorFirst():Promise.resolve();
+      void first.then(()=>b5.tick()).then(()=>b53?.tick());
+    },1000).unref();
     info('[B5] targeted PAPER research enabled, separate observation journal');
   }
   const b4Capture = b4CaptureRequested ? new B4PaperEventJournal(process.cwd(),{

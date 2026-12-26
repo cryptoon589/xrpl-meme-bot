@@ -23,16 +23,23 @@ export class ObservationBudget {
   next=0;
   starts:number[]=[];
   extra:number[]=[];
-  ready(now:number,extra:boolean){
+  reserveMonitor=false;
+  monitors:number[]=[];
+  ready(now:number,extra:boolean,monitor=false){
     this.starts=this.starts.filter(t=>now-t<3600000);
     this.extra=this.extra.filter(t=>now-t<3600000);
-    return !this.busy&&now>=this.next&&this.starts.length<60&&(!extra||this.extra.length<24);
+    this.monitors=this.monitors.filter(t=>now-t<3600000);
+    if(this.busy||now<this.next||this.starts.length>=60)return false;
+    if(monitor)return this.reserveMonitor;
+    if(this.reserveMonitor&&this.starts.length-this.monitors.length>=36)return false;
+    return !extra||this.extra.length<24;
   }
-  begin(now:number,extra:boolean){
+  begin(now:number,extra:boolean,monitor=false){
     this.busy=true;
     this.next=now+2000;
     this.starts.push(now);
-    if(extra)this.extra.push(now);
+    if(monitor)this.monitors.push(now);
+    else if(extra)this.extra.push(now);
   }
 }
 
@@ -61,6 +68,7 @@ export class B5Observer {
   constructor(root:string,private opts:Options){
     if(!opts.allowed())throw Error('B5 requires frozen flat PAPER');
     this.budget=opts.budget??new ObservationBudget();
+    if(opts.b7)this.budget.reserveMonitor=true;
     this.now=opts.now||Date.now;
     const data=path.resolve(root,'data');
     this.dir=path.join(data,opts.experiment?'b53-observations':'b5-observations');
@@ -87,7 +95,9 @@ export class B5Observer {
         if(row.schema!==1||!Number.isSafeInteger(row.atMs)||row.atMs>now)throw Error('Invalid observation history');
         if(row.type==='rpc'&&now-row.atMs<3600000){
           this.budget.starts.push(row.atMs);
-          if(this.opts.experiment)this.budget.extra.push(row.atMs);
+          if(this.opts.experiment&&this.opts.b7&&row.purpose==='b7_monitor')
+            this.budget.monitors.push(row.atMs);
+          else if(this.opts.experiment)this.budget.extra.push(row.atMs);
           this.budget.next=Math.max(this.budget.next,row.atMs+2000);
         }
         if(row.type==='backoff')this.budget.next=Math.max(this.budget.next,row.atMs+120000);
@@ -167,7 +177,33 @@ export class B5Observer {
       }
     }catch{this.fail();}
   }
+  private warnedDue?:number;
+  // Service due or pending shadow exits before either research queue.
+  async monitorFirst(){
+    try{
+      const b7=this.opts.b7;
+      if(!b7||!this.safe())return;
+      const id=b7.due(),due=b7.dueAt(),now=this.now();
+      if(!id||due===undefined)return;
+      const ready=this.budget.ready(now,false,true);
+      if(now-due>=30000&&this.warnedDue!==due){
+        this.warnedDue=due;
+        const reason=this.budget.busy?'in_flight':now<this.budget.next?'spacing_or_backoff':
+          this.budget.starts.length>=60?'global_cap':'late_tick';
+        this.log('monitor_overdue',{id,due,lateMs:now-due,reason});
+        console.warn('[B7] monitor overdue',now-due,reason);
+      }
+      if(!ready)return;
+      const [raw,issuer]=id.split(':');
+      this.budget.begin(now,false,true);
+      try{
+        const q=await this.quote(raw,issuer,true);
+        if(this.safe())b7.sample(id,q);
+      }finally{this.budget.busy=false;}
+    }catch{this.fail();}
+  }
   async tick(){
+    if(this.opts.b7)await this.monitorFirst();
     try{
       if(this.budget.busy||!this.safe())return;
       const now=this.now();
@@ -194,25 +230,19 @@ export class B5Observer {
         const reusable=this.budget.shared(due.currency+':'+due.issuer,this.target(due),now);
         if(reusable){await this.sample(due,reusable);return;}
       }
-      const monitor=this.opts.b7?.due();
-      if(!ready||(!candidate&&!due&&!monitor))return;
+      if(!ready||(!candidate&&!due))return;
       this.budget.begin(now,!!this.opts.experiment);
       try{
         if(candidate)await this.confirm(candidate);
         else if(due)await this.sample(due);
-        else if(monitor){
-          const [raw,issuer]=monitor.split(':');
-          const quote=await this.quote(raw,issuer);
-          if(this.safe())this.opts.b7?.sample(monitor,quote);
-        }
       }finally{this.budget.busy=false;}
     }catch{this.fail();}
   }
   private target(t:Track){return t.entry.observedAtMs+horizons[t.next]*60000;}
-  private async quote(currency:string,issuer:string):Promise<B4Quote|null>{
+  private async quote(currency:string,issuer:string,monitor=false):Promise<B4Quote|null>{
     if(this.opts.permit&&!this.opts.permit(currency,issuer))return null;
     const start=this.now();
-    this.log('rpc',{currency,issuer});
+    this.log('rpc',{currency,issuer,...(monitor?{purpose:'b7_monitor'}:{})});
     let raw:any;
     try{raw=await this.opts.fetch(currency,issuer);}catch{raw=null;}
     const at=this.now();
