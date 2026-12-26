@@ -5,7 +5,7 @@ import type { B4Quote } from './b4EarlyFlowProbe';
 type EventRow={at:number; id:string; kind:'entry'|'skip'|'mark'|'missing'; quote?:B4Quote};
 type Position={id:string; entry:B4Quote; tokens:number; cost:number; left:number; peak:number;
   pending:string; next:number; received:number};
-type Config={allowed:()=>boolean; tagged:(raw:string,issuer:string)=>boolean; now?:()=>number};
+type Config={b8?:boolean; allowed:()=>boolean; tagged:(raw:string,issuer:string)=>boolean; now?:()=>number};
 const horizon=14400000;
 const interval=180000;
 const initial=92.358540;
@@ -29,7 +29,7 @@ export class B7Paper {
   constructor(root:string,private cfg:Config){
     if(!cfg.allowed())throw Error('B7 requires frozen flat PAPER');
     this.clock=cfg.now??Date.now;
-    const data=path.resolve(root,'data'),dir=path.join(data,'b7-shadow');
+    const data=path.resolve(root,'data'),dir=path.join(data,cfg.b8?'b8-shadow':'b7-shadow');
     for(const p of [data,dir]){
       if(!fs.existsSync(p))fs.mkdirSync(p,{mode:0o700});
       const st=fs.lstatSync(p);
@@ -53,7 +53,7 @@ export class B7Paper {
   private apply(e:EventRow){
     const {id,at,kind,quote:q}=e;
     if(!Number.isSafeInteger(at)||at<this.last||at>this.clock()||
-      !/^(?:[A-Za-z0-9]{3}|[0-9A-Fa-f]{40}):r[1-9A-HJ-NP-Za-km-z]{24,34}:\d{4}-\d\d-\d\d:B:\d+$/.test(id))
+      !/^(?:[A-Za-z0-9]{3}|[0-9A-Fa-f]{40}):r[1-9A-HJ-NP-Za-km-z]{24,34}:\d{4}-\d\d-\d\d:[BH]:\d+$/.test(id)||id.split(":")[3]!== (this.cfg.b8?"H":"B"))
       throw Error('Invalid B7 event');
     if(q&&(!Number.isSafeInteger(q.observedAtMs)||q.observedAtMs>at||at-q.observedAtMs>15000||
       q.source!=='amm'||!Number.isFinite(q.poolXRP)||!Number.isFinite(q.poolTokens)||
@@ -118,15 +118,16 @@ export class B7Paper {
     if(!this.cfg.allowed())this.stopped=true;
     return !this.stopped;
   }
-  private fail(){this.stopped=true;console.error('[B7] simulation halted, verify ledger');}
+  private fail(){this.stopped=true;console.error(this.cfg.b8?'[B8] simulation halted, verify ledger':'[B7] simulation halted, verify ledger');}
   enter(id:string,q:B4Quote){
     try{
       const [raw,issuer,,lane]=id.split(':');
-      if(!this.safe()||lane!=='B'||q.poolXRP<900||this.seen.has(id)||!this.cfg.tagged(raw,issuer))return;
+      if(!this.safe()||lane!==(this.cfg.b8?'H':'B')||q.poolXRP<900||this.seen.has(id)||!this.cfg.tagged(raw,issuer))return;
       const skip=this.open||this.cash<Math.min(5,q.poolXRP*.001)*1.01;
       this.record({at:this.clock(),id,kind:skip?'skip':'entry',quote:q});
     }catch{this.fail();}
   }
+  occupied(){return !!this.open;}
   dueAt(){
     return this.open?.next;
   }

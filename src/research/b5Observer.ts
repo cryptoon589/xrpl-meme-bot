@@ -239,10 +239,20 @@ export class B5Observer {
     }catch{this.fail();}
   }
   private target(t:Track){return t.entry.observedAtMs+horizons[t.next]*60000;}
-  private async quote(currency:string,issuer:string,monitor=false):Promise<B4Quote|null>{
+  // B8 never borrows B7 reserved capacity or bypasses shared backoff.
+  async spareQuote(currency:string,issuer:string):Promise<B4Quote|null|undefined>{
+    const now=this.now(),next=this.opts.b7?.dueAt();
+    if(!this.opts.experiment||!this.opts.b7||!this.safe()||
+       (next!==undefined&&next-now<16000)||!this.budget.ready(now,true))return undefined;
+    this.budget.begin(now,true);
+    try{return await this.quote(currency,issuer,false,true);}
+    catch{this.fail();return null;}
+    finally{this.budget.busy=false;}
+  }
+  private async quote(currency:string,issuer:string,monitor=false,b8=false):Promise<B4Quote|null>{
     if(this.opts.permit&&!this.opts.permit(currency,issuer))return null;
     const start=this.now();
-    this.log('rpc',{currency,issuer,...(monitor?{purpose:'b7_monitor'}:{})});
+    this.log('rpc',{currency,issuer,...(monitor?{purpose:'b7_monitor'}:b8?{purpose:'b8'}:{})});
     let raw:any;
     try{raw=await this.opts.fetch(currency,issuer);}catch{raw=null;}
     const at=this.now();

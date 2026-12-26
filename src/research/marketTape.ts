@@ -38,7 +38,8 @@ export class MarketTape{
   private stopped=false;
   private dir:string;
   private current=-1;
-  constructor(root:string,private allowed:()=>boolean,private permit:(c:string,i:string)=>boolean){
+  constructor(root:string,private allowed:()=>boolean,private permit:(c:string,i:string)=>boolean,
+    private listener?:(row:ReturnType<typeof reserves>[number],at:number)=>void){
     if(!allowed())throw Error('Frozen PAPER required');
     const parent=path.resolve(root,'data');
     this.dir=path.join(parent,'market-tape');
@@ -58,6 +59,7 @@ export class MarketTape{
         if(this.seen.has(hash)||!this.permit(flow.rawCurrency,flow.issuer))continue;
         if(this.seen.size>=50000||this.bars.size>=5000)throw Error('capacity');
         this.seen.add(hash);
+        try{this.listener?.({flow,xrp,price},at);}catch{this.listener=undefined;console.error("[B8] flow listener disabled");}
         const old=this.bars.get(key);
         this.bars.set(key,{key,minute,at,xrp,price,swaps:(old?.swaps??0)+1,volume:(old?.volume??0)+flow.volumeXRP});
       }

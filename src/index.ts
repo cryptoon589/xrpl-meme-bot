@@ -1,3 +1,4 @@
+import { B8Momentum } from './research/b8Momentum';
 import { B7Paper } from './research/b7Paper';
 import { MarketTape } from './research/marketTape';
 /**
@@ -239,10 +240,20 @@ async function main() {
     onRecord:b53?(type,at,row)=>b53.baseline(type,at,row):undefined,
     fetch:(currency,issuer)=>xrplClient.getAMMInfo({currency:'XRP'},{currency,issuer})
   }):null;
+  const b8=process.env.BOT_PAPER_B8_SHADOW==='1'&&b53&&b7?new B8Momentum(process.cwd(),{
+    allowed:()=>b5Allowed()&&process.env.BOT_PAPER_B7_SHADOW==='1'&&process.env.BOT_PAPER_B8_SHADOW==='1'&&
+      process.env.BOT_PAPER_B53_COVERAGE==='1'&&process.env.BOT_PAPER_MEME_ONLY==='1'&&
+      process.env.BOT_PAPER_MEME_DISCOVERY==='1',
+    tagged:(raw,issuer)=>dynamicMemeUniverse.hasIssue(raw,issuer)&&
+      !manualBlacklist.isBlocked(decodeIssuedCurrencyName(raw)??raw,issuer,raw),
+    quote:(raw,issuer)=>b53.spareQuote(raw,issuer)
+  }):undefined;
+  if(b8)info('[B8] isolated momentum simulation enabled');
   if(b53){
     const tape=new MarketTape(process.cwd(),()=>b5Allowed()&&process.env.BOT_PAPER_B53_COVERAGE==='1'&&
       process.env.BOT_PAPER_MEME_ONLY==='1'&&process.env.BOT_PAPER_MEME_DISCOVERY==='1',
-      (raw,issuer)=>!manualBlacklist.isBlocked(decodeIssuedCurrencyName(raw)??raw,issuer,raw));
+      (raw,issuer)=>!manualBlacklist.isBlocked(decodeIssuedCurrencyName(raw)??raw,issuer,raw),
+      b8?(row,at)=>b8.observe(row,at):undefined);
     xrplClient.onResearchTransaction=event=>tape.observe(event);
     setInterval(()=>tape.flush(),5000).unref();
   }
@@ -250,7 +261,7 @@ async function main() {
   if(b5){
     setInterval(()=>{
       const first=b7&&b53?b53.monitorFirst():Promise.resolve();
-      void first.then(()=>b5.tick()).then(()=>b53?.tick());
+      void first.then(()=>b5.tick()).then(()=>b53?.tick()).then(()=>b8?.tick());
     },1000).unref();
     info('[B5] targeted PAPER research enabled, separate observation journal');
   }
