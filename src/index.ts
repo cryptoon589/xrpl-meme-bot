@@ -1,3 +1,4 @@
+import { B9Launch } from './research/b9Launch';
 import { B8Momentum } from './research/b8Momentum';
 import { B7Paper } from './research/b7Paper';
 import { MarketTape } from './research/marketTape';
@@ -254,7 +255,13 @@ async function main() {
       process.env.BOT_PAPER_MEME_ONLY==='1'&&process.env.BOT_PAPER_MEME_DISCOVERY==='1',
       (raw,issuer)=>!manualBlacklist.isBlocked(decodeIssuedCurrencyName(raw)??raw,issuer,raw),
       b8?(row,at)=>b8.observe(row,at):undefined);
-    xrplClient.onResearchTransaction=event=>tape.observe(event);
+    const b9=process.env.BOT_PAPER_B9_LAUNCH==='1'&&b8?new B9Launch(process.cwd(),{
+      allowed:()=>b5Allowed()&&['BOT_PAPER_B9_LAUNCH','BOT_PAPER_B8_SHADOW','BOT_PAPER_B7_SHADOW',
+        'BOT_PAPER_B53_COVERAGE','BOT_PAPER_MEME_ONLY','BOT_PAPER_MEME_DISCOVERY'].every(k=>process.env[k]==='1'),
+      permit:(raw,issuer)=>!manualBlacklist.isBlocked(decodeIssuedCurrencyName(raw)??raw,issuer,raw)
+    }):undefined;
+    if(b9)info('[B9] passive launch journal enabled');
+    xrplClient.onResearchTransaction=event=>{tape.observe(event);b9?.observe(event);};
     setInterval(()=>tape.flush(),5000).unref();
   }
   if(b53)info('[B53] repeat, small pool and untagged observation enabled');
