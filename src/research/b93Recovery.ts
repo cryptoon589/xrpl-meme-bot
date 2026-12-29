@@ -116,7 +116,7 @@ export class B93Recovery{
       }
       if(meta?.TransactionResult!=='tesSUCCESS'||!tx)return;
       const nodes=meta.AffectedNodes;
-      if(!Array.isArray(nodes)||nodes.length>200){
+      if(!Array.isArray(nodes)){
         if(!this.safe())return;
         this.log('gap',undefined,{reason:'unreadable_metadata'});this.pools.clear();return;
       }
@@ -131,6 +131,9 @@ export class B93Recovery{
       for(const p of touched){
         if(!this.safe())return;
         if(!this.cfg.permit(p.currency,p.issuer)){this.pools.delete(p.amm);continue;}
+        if(nodes.length>200){
+          this.finish(p,'oversized_metadata');this.pools.delete(p.amm);continue;
+        }
         this.update(p,tx,e,nodes,at);
       }
     }catch{this.halt();}
@@ -167,6 +170,11 @@ export class B93Recovery{
       if(!near(oldY,p.tokens))bad=true;
     }
     if(!root&&!line&&!lp)return;
+    if(kind==='AMMDeposit'||kind==='AMMWithdraw'){
+      const assets=[tx.Asset,tx.Asset2];
+      if(!assets.some(a=>a?.currency==='XRP')||
+         !assets.some(a=>a?.issuer===p.issuer&&normalizeIssuedCurrency(a.currency)===p.currency))bad=true;
+    }
     const flow=classifyValidatedAmmFlow(e,p.amm,p.currency,p.issuer);
     const liquidity=kind==='AMMDeposit'||kind==='AMMWithdraw';
     const ratio=x*y/(p.xrp*p.tokens);
@@ -207,7 +215,7 @@ export class B93Recovery{
         if(!this.safe()||this.pools.get(p.amm)!==p||phase!==p.phase)return;
         if(!this.cfg.permit(p.currency,p.issuer)){this.pools.delete(p.amm);return;}
         if(q===undefined)return;
-        if(!q||q.source!=='amm'||!Number.isSafeInteger(q.observedAtMs)||q.observedAtMs<now||q.observedAtMs>at||at-p.due>15000||
+        if(at<now||!q||q.source!=='amm'||!Number.isSafeInteger(q.observedAtMs)||q.observedAtMs<now||q.observedAtMs>at||at-p.due>15000||
            at-this.last>30000||![q.poolXRP,q.poolTokens].every(v=>v>0&&Number.isFinite(v))||
            !Number.isInteger(q.tradingFeeUnits)||q.tradingFeeUnits<0||q.tradingFeeUnits>1000){
           this.finish(p,'missing_quote');return;
