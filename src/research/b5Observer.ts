@@ -240,19 +240,19 @@ export class B5Observer {
   }
   private target(t:Track){return t.entry.observedAtMs+horizons[t.next]*60000;}
   // B8 never borrows B7 reserved capacity or bypasses shared backoff.
-  async spareQuote(currency:string,issuer:string):Promise<B4Quote|null|undefined>{
+  async spareQuote(currency:string,issuer:string,expectedAmm?:string):Promise<B4Quote|null|undefined>{
     const now=this.now(),next=this.opts.b7?.dueAt();
     if(!this.opts.experiment||!this.opts.b7||!this.safe()||
        (next!==undefined&&next-now<16000)||!this.budget.ready(now,true))return undefined;
     this.budget.begin(now,true);
-    try{return await this.quote(currency,issuer,false,true);}
+    try{return await this.quote(currency,issuer,false,true,expectedAmm);}
     catch{this.fail();return null;}
     finally{this.budget.busy=false;}
   }
-  private async quote(currency:string,issuer:string,monitor=false,b8=false):Promise<B4Quote|null>{
+  private async quote(currency:string,issuer:string,monitor=false,b8=false,expectedAmm?:string):Promise<B4Quote|null>{
     if(this.opts.permit&&!this.opts.permit(currency,issuer))return null;
     const start=this.now();
-    this.log('rpc',{currency,issuer,...(monitor?{purpose:'b7_monitor'}:b8?{purpose:'b8'}:{})});
+    this.log('rpc',{currency,issuer,...(monitor?{purpose:'b7_monitor'}:expectedAmm?{purpose:'b93'}:b8?{purpose:'b8'}:{})});
     let raw:any;
     try{raw=await this.opts.fetch(currency,issuer);}catch{raw=null;}
     const at=this.now();
@@ -261,6 +261,7 @@ export class B5Observer {
       this.budget.next=at+120000;
       return null;
     }
+    if(expectedAmm&&raw.account!==expectedAmm)return null;
     if(!Number.isInteger(raw.trading_fee))return null;
     const p=parseXrpIssuedAmm(raw,currency,issuer);
     const q:B4Quote|null=p?{source:'amm',observedAtMs:at,poolXRP:p.poolXRP,
