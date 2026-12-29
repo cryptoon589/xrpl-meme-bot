@@ -1,3 +1,4 @@
+import { B93Recovery } from './research/b93Recovery';
 import { B9Launch } from './research/b9Launch';
 import { B8Momentum } from './research/b8Momentum';
 import { B7Paper } from './research/b7Paper';
@@ -250,25 +251,37 @@ async function main() {
     quote:(raw,issuer)=>b53.spareQuote(raw,issuer)
   }):undefined;
   if(b8)info('[B8] isolated momentum simulation enabled');
+  let b93:B93Recovery|undefined;
   if(b53){
     const tape=new MarketTape(process.cwd(),()=>b5Allowed()&&process.env.BOT_PAPER_B53_COVERAGE==='1'&&
       process.env.BOT_PAPER_MEME_ONLY==='1'&&process.env.BOT_PAPER_MEME_DISCOVERY==='1',
       (raw,issuer)=>!manualBlacklist.isBlocked(decodeIssuedCurrencyName(raw)??raw,issuer,raw),
       b8?(row,at)=>b8.observe(row,at):undefined);
+    if(process.env.BOT_PAPER_B93_RECOVERY==='1'&&b8){
+      b93=new B93Recovery(process.cwd(),{
+        allowed:()=>b5Allowed()&&['BOT_PAPER_B93_RECOVERY','BOT_PAPER_B9_LAUNCH','BOT_PAPER_B8_SHADOW',
+          'BOT_PAPER_B7_SHADOW','BOT_PAPER_B53_COVERAGE','BOT_PAPER_MEME_ONLY','BOT_PAPER_MEME_DISCOVERY']
+          .every(k=>process.env[k]==='1'),
+        permit:(raw,issuer)=>!manualBlacklist.isBlocked(decodeIssuedCurrencyName(raw)??raw,issuer,raw),
+        quote:(raw,issuer,amm)=>b53.spareQuote(raw,issuer,amm)
+      });
+      info('[B93] frozen PAPER recovery research enabled');
+    }
     const b9=process.env.BOT_PAPER_B9_LAUNCH==='1'&&b8?new B9Launch(process.cwd(),{
+      onLaunch:b93?(l,creator)=>b93?.launch(l,creator):undefined,
       allowed:()=>b5Allowed()&&['BOT_PAPER_B9_LAUNCH','BOT_PAPER_B8_SHADOW','BOT_PAPER_B7_SHADOW',
         'BOT_PAPER_B53_COVERAGE','BOT_PAPER_MEME_ONLY','BOT_PAPER_MEME_DISCOVERY'].every(k=>process.env[k]==='1'),
       permit:(raw,issuer)=>!manualBlacklist.isBlocked(decodeIssuedCurrencyName(raw)??raw,issuer,raw)
     }):undefined;
     if(b9)info('[B9] passive launch journal enabled');
-    xrplClient.onResearchTransaction=event=>{tape.observe(event);b9?.observe(event);};
+    xrplClient.onResearchTransaction=event=>{tape.observe(event);b93?.observe(event);b9?.observe(event);};
     setInterval(()=>tape.flush(),5000).unref();
   }
   if(b53)info('[B53] repeat, small pool and untagged observation enabled');
   if(b5){
     setInterval(()=>{
       const first=b7&&b53?b53.monitorFirst():Promise.resolve();
-      void first.then(()=>b5.tick()).then(()=>b53?.tick()).then(()=>b8?.tick());
+      void first.then(()=>b5.tick()).then(()=>b53?.tick()).then(()=>b8?.tick()).then(()=>b93?.tick());
     },1000).unref();
     info('[B5] targeted PAPER research enabled, separate observation journal');
   }
