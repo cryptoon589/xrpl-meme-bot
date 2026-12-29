@@ -4,7 +4,7 @@ import { reserves } from './marketTape';
 import { normalizeIssuedCurrency } from '../xrpl/currencyCode';
 
 type Pool={amm:string;currency:string;issuer:string;start:number;ledger:number;index:number;id:string};
-type Config={allowed:()=>boolean;permit:(c:string,i:string)=>boolean;now?:()=>number};
+type Config={onLaunch?:(p:Pool & {xrp:number;tokens:number},creator:string)=>void;allowed:()=>boolean;permit:(c:string,i:string)=>boolean;now?:()=>number};
 const address=/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
 const hex=/^[a-f0-9]{64}$/i;
 const windowMs=7200000;
@@ -89,6 +89,7 @@ export class B9Launch{
         const p={amm,currency,issuer,start:at,ledger,index,id:hash};
         this.write(at,{type:'launch',...p,xrp:Number(drops)/1e6,tokens:Number(token.value),fee});
         this.pools.set(amm,p);
+        this.cfg.onLaunch?.({...p,xrp:Number(drops)/1e6,tokens:Number(token.value)},String(tx.Account??''));
         return;
       }
       for(const item of nodes){
