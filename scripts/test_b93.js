@@ -32,7 +32,7 @@ function fixture(name,reply){
   const pulse=s=>emit(s,'Payment',[]);
   function change(s,z,kind='Payment',v=10000/z,prev=y){
     const nodes=[];
-    if(z!==x)nodes.push({ModifiedNode:{LedgerEntryType:'AccountRoot',PreviousFields:{Balance:String(x*1e6)},FinalFields:{...account,Balance:String(z*1e6)}}});
+    if(z!==x)nodes.push({ModifiedNode:{LedgerEntryType:'AccountRoot',PreviousFields:{Balance:String(Math.round(x*1e6))},FinalFields:{...account,Balance:String(Math.round(z*1e6))}}});
     if(y!==v)nodes.push({ModifiedNode:{LedgerEntryType:'RippleState',PreviousFields:{Balance:{value:String(-prev)}},FinalFields:{
       LowLimit:{issuer},HighLimit:{issuer:amm},Balance:{currency:'ABC',value:String(-v)}}}});
     x=z;y=v;
@@ -50,6 +50,23 @@ function fixture(name,reply){
   return {r,recover,change,pulse,rows,calls:()=>calls,off:()=>on=false};
 }
 async function run(){
+  for(const [k,delta] of [['OfferCreate',-4],['Payment',750],['Payment',250],['Payment',999],['Payment',1]]){
+    const tiny=fixture('tiny'+delta);
+    tiny.change(2,100+delta/1e6,k);
+    assert.equal(tiny.rows().at(-1).type,'tiny_change');
+    assert.equal(tiny.rows().at(-1).bad,false);
+    tiny.change(4,110);
+    assert.equal(tiny.rows().at(-1).type,'swap');
+  }
+  const boundary=fixture('threshold');
+  boundary.change(1,100.001);
+  assert.equal(boundary.rows().at(-1).type,'swap');
+  for(const [name,kind,tokens,prior] of [['same','Payment',101,100],['mismatch','Payment',99.999,99],
+    ['huge','OfferCreate',99,100],['other','TrustSet',99.9995,100],['oneSide','Payment',100,100]]){
+    const bad=fixture(name);
+    bad.change(1,100.0005,kind,tokens,prior);
+    assert.equal(bad.rows().at(-1).reason,'uncertain_reserves');
+  }
   const f=fixture('quiet');f.recover();
   assert.equal(f.rows().at(-1).type,'signal');
   await f.r.tick();assert.equal(f.calls(),0);
@@ -84,6 +101,6 @@ async function run(){
   assert.equal(await observer.spareQuote('ABC',issuer,issuer),null);
   t+=3000;
   assert.equal((await observer.spareQuote('ABC',issuer,amm)).poolXRP,100);
-  console.log('PASS B9.3 quiet pool, exact account, token-only changes, mismatch, duplicate, freeze, shared cap, deadline and gap');
+  console.log('PASS B9.3.1 tiny reserve changes, 1000-drop boundary, quiet pool, exact account, token-only changes, mismatch, duplicate, freeze, shared cap, deadline and gap');
 }
 run().finally(()=>fs.rmSync(root,{recursive:true,force:true}));
