@@ -8,7 +8,7 @@ type Launch={id:string;amm:string;issuer:string;currency:string;start:number;led
 type Config={allowed:()=>boolean;permit:(c:string,i:string)=>boolean;now?:()=>number;
   quote:(c:string,i:string,amm:string)=>Promise<B4Quote|null|undefined>};
 type Pool=Launch & {creator:string; initial:number; opening:number; lastHash:string;
-  peak:number;low:number;prev:number;streak:number;retained:number;bar?:{ledger:number;at:number;net:number};
+  peak:number;low:number;prev:number;streak:number;retained:number;bar?:{ledger:number;at:number;net:number;x:number;y:number};
   phase:'watch'|'entry'|'exit'|'done';due:number;units:number};
 const near=(a:number,b:number)=>Math.abs(a-b)<=Math.max(1e-10,Math.abs(b)*1e-9);
 function estimate(input:number,x:number,y:number,fee:number){
@@ -76,7 +76,7 @@ export class B93Recovery{
     const b=p.bar;
     if(!b||p.phase!=='watch')return;
     p.bar=undefined;
-    const price=p.xrp/p.tokens,age=b.at-p.start;
+    const price=b.x/b.y,age=b.at-p.start;
     if(age<=60000&&price>=1.25*p.initial&&price>p.peak){
       p.peak=price;p.low=p.streak=0;
     }
@@ -85,7 +85,7 @@ export class B93Recovery{
       p.low=price;p.streak=0;
     }else if(p.low){
       p.streak=price>p.prev&&b.net>0?p.streak+1:0;
-      if(age>=300000&&age<=900000&&p.streak>=2&&price>=1.05*p.low&&price<p.peak&&p.xrp>=p.opening*.75){
+      if(age>=300000&&age<=900000&&p.streak>=2&&price>=1.05*p.low&&price<p.peak&&b.x>=p.opening*.75){
         if(now-b.at>15000)return this.finish(p,'late_signal');
         p.phase='entry';p.due=now+4000;
         this.log('signal',p,{sourceLedger:b.ledger,observedLedger:this.latestLedger,price,low:p.low,peak:p.peak,due:p.due});
@@ -147,6 +147,7 @@ export class B93Recovery{
     }
     const kind=tx.TransactionType;
     let x=p.xrp,y=p.tokens,deleted=false,bad=false,root=false,line=false,lp=false;
+    let tinyRoot=false,tinyLine=false;
     let oldX:number|undefined,oldY:number|undefined;
     let lpBefore:string|undefined,lpAfter:string|undefined;
     for(const item of nodes){
@@ -158,6 +159,11 @@ export class B93Recovery{
       }
       if(n.LedgerEntryType==='AccountRoot'&&f.Account===p.amm&&b?.Balance!==undefined){
         if(root)bad=true;
+        const validDrops=(v:unknown)=>typeof v==='string'&&/^[0-9]{1,18}$/.test(v)&&Number.isSafeInteger(Number(v));
+        if(item.ModifiedNode&&validDrops(f.Balance)&&validDrops(b.Balance)){
+          const drops=Math.abs(Number(f.Balance)-Number(b.Balance));
+          tinyRoot=drops>0&&drops<1000&&Number(b.Balance)===Math.round(p.xrp*1e6);
+        }
         root=true;oldX=Number(b.Balance)/1e6;x=Number(f.Balance)/1e6;
         if(!near(oldX,p.xrp))bad=true;
       }
@@ -166,6 +172,8 @@ export class B93Recovery{
       const sign=lo===p.amm&&hi===p.issuer?1:hi===p.amm&&lo===p.issuer?-1:0;
       if(!sign)continue;
       if(line)bad=true;
+      tinyLine=!!item.ModifiedNode&&typeof b.Balance.value==='string'&&typeof f.Balance.value==='string'&&
+        (b.Balance.currency===undefined||normalizeIssuedCurrency(b.Balance.currency)===p.currency);
       line=true;oldY=sign*Number(b.Balance.value);y=sign*Number(f.Balance.value);
       if(!near(oldY,p.tokens))bad=true;
     }
@@ -178,9 +186,15 @@ export class B93Recovery{
     const flow=classifyValidatedAmmFlow(e,p.amm,p.currency,p.issuer);
     const liquidity=kind==='AMMDeposit'||kind==='AMMWithdraw';
     const ratio=x*y/(p.xrp*p.tokens);
-    if(!Number.isFinite(ratio)||x<=0||y<=0||(!liquidity&&(root||line)&&(!flow||Math.abs(ratio-1)>.05)))bad=true;
+    // Preserve reserve continuity for verified sub-threshold changes only.
+    // These rows never contribute to a signal bar, including its closing price.
+    const tiny=!bad&&!deleted&&!flow&&tinyRoot&&tinyLine&&
+      (kind==='Payment'||kind==='OfferCreate')&&(e.engine_result??e.meta.TransactionResult)==='tesSUCCESS'&&
+      oldX!==undefined&&oldY!==undefined&&oldX>0&&oldY>0&&
+      (x-oldX)*(y-oldY)<0&&Math.abs(ratio-1)<=Math.min(.0001,(.02*Math.abs(x-oldX)+.000001)/oldX+1e-10);
+    if(!Number.isFinite(ratio)||x<=0||y<=0||(!liquidity&&(root||line)&&((!flow&&!tiny)||Math.abs(ratio-1)>.05)))bad=true;
     const drop=Math.max(0,1-x/p.xrp,1-y/p.tokens);
-    const type=deleted?'deleted':liquidity?kind:flow?'swap':'other';
+    const type=deleted?'deleted':liquidity?kind:flow?'swap':tiny?'tiny_change':'other';
     this.log(type,p,{ledger,index,hash,kind,oldX,oldY,beforeX:p.xrp,beforeY:p.tokens,x,y,root,line,
       ratio,drop,bad,lpBefore,lpAfter,actor:tx.Account,issuerInitiated:tx.Account===p.issuer,creatorInitiated:!!p.creator&&tx.Account===p.creator});
     p.lastHash=hash;p.ledger=ledger;p.index=index;
@@ -192,7 +206,8 @@ export class B93Recovery{
       p.retained*=1-drop;
       if(p.phase==='entry'||p.retained<=.95)this.finish(p,'liquidity_change');
     }else if(flow&&p.phase==='watch'){
-      if(!p.bar)p.bar={ledger,at,net:0};
+      if(!p.bar)p.bar={ledger,at,net:0,x,y};
+      p.bar.x=x;p.bar.y=y;
       p.bar.at=at;p.bar.net+=x-p.xrp;
     }
     p.xrp=x;p.tokens=y;
