@@ -170,7 +170,7 @@ export class B111Shadow{
         const swaps=h.reduce((s,v)=>s+(v.minute>m-15?v.swaps:0),0);
         if(volume*100<b.xrp*pct||Math.max(...prices)*100<Math.min(...prices)*(100+pct)||
            (lane==='B'&&swaps<5))continue;
-        const a={key,lane,anchor:m,xrp:b.xrp};
+        const a:Setup={key,lane,anchor:m,xrp:b.xrp};
         this.write('setup',{...a,volume,swaps});
         this.watches.set(key,{...a,recent:[b],confirmed:false,breakout:false});
       }
