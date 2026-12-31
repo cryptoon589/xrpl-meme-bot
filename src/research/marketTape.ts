@@ -31,7 +31,7 @@ export function reserves(event:any){
   }
   return rows;
 }
-type Candle={key:string;minute:number;at:number;price:number;xrp:number;swaps:number;volume:number};
+export type Candle={key:string;minute:number;at:number;price:number;xrp:number;swaps:number;volume:number};
 export class MarketTape{
   private bars=new Map<string,Candle>();
   private seen=new Set<string>();
@@ -39,7 +39,8 @@ export class MarketTape{
   private dir:string;
   private current=-1;
   constructor(root:string,private allowed:()=>boolean,private permit:(c:string,i:string)=>boolean,
-    private listener?:(row:ReturnType<typeof reserves>[number],at:number)=>void){
+    private listener?:(row:ReturnType<typeof reserves>[number],at:number)=>void,
+    private completed?:(minute:number,bars:Candle[])=>void){
     if(!allowed())throw Error('Frozen PAPER required');
     const parent=path.resolve(root,'data');
     this.dir=path.join(parent,'market-tape');
@@ -83,6 +84,10 @@ export class MarketTape{
             throw Error('unsafe tape');
           if(fs.writeSync(fd,data)!==Buffer.byteLength(data))throw Error('short write');
         }finally{fs.closeSync(fd);}
+      }
+      if(this.current>=0 && this.completed){
+        try{this.completed(this.current,[...this.bars.values()]);}
+        catch{this.completed=undefined;console.error('[B111] minute listener disabled');}
       }
       this.current=m;this.bars.clear();this.seen.clear();
     }catch{this.disable();}
