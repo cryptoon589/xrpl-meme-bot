@@ -240,19 +240,20 @@ export class B5Observer {
   }
   private target(t:Track){return t.entry.observedAtMs+horizons[t.next]*60000;}
   // B8 never borrows B7 reserved capacity or bypasses shared backoff.
-  async spareQuote(currency:string,issuer:string,expectedAmm?:string):Promise<B4Quote|null|undefined>{
+  async spareQuote(currency:string,issuer:string,expectedAmm?:string,study?:'entry'|'exit'|'mark'):Promise<(B4Quote & {ammAccount?:string})|null|undefined>{
     const now=this.now(),next=this.opts.b7?.dueAt();
     if(!this.opts.experiment||!this.opts.b7||!this.safe()||
        (next!==undefined&&next-now<16000)||!this.budget.ready(now,true))return undefined;
+    if(study && study!=='exit' && this.budget.extra.length>=(study==='entry'?18:20))return undefined;
     this.budget.begin(now,true);
-    try{return await this.quote(currency,issuer,false,true,expectedAmm);}
+    try{return await this.quote(currency,issuer,false,true,expectedAmm,study);}
     catch{this.fail();return null;}
     finally{this.budget.busy=false;}
   }
-  private async quote(currency:string,issuer:string,monitor=false,b8=false,expectedAmm?:string):Promise<B4Quote|null>{
+  private async quote(currency:string,issuer:string,monitor=false,b8=false,expectedAmm?:string,study?:string):Promise<(B4Quote & {ammAccount?:string})|null>{
     if(this.opts.permit&&!this.opts.permit(currency,issuer))return null;
     const start=this.now();
-    this.log('rpc',{currency,issuer,...(monitor?{purpose:'b7_monitor'}:expectedAmm?{purpose:'b93'}:b8?{purpose:'b8'}:{})});
+    this.log('rpc',{currency,issuer,...(study?{purpose:'b111_'+study}:monitor?{purpose:'b7_monitor'}:expectedAmm?{purpose:'b93'}:b8?{purpose:'b8'}:{})});
     let raw:any;
     try{raw=await this.opts.fetch(currency,issuer);}catch{raw=null;}
     const at=this.now();
@@ -261,13 +262,14 @@ export class B5Observer {
       this.budget.next=at+120000;
       return null;
     }
+    if(study && (typeof raw.account!=='string'||!/^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(raw.account)))return null;
     if(expectedAmm&&raw.account!==expectedAmm)return null;
     if(!Number.isInteger(raw.trading_fee))return null;
     const p=parseXrpIssuedAmm(raw,currency,issuer);
     const q:B4Quote|null=p?{source:'amm',observedAtMs:at,poolXRP:p.poolXRP,
       poolTokens:p.poolTokens,tradingFeeUnits:p.tradingFeeUnits}:null;
     if(q)this.budget.remember(currency+':'+issuer,start,at,q);
-    return q;
+    return study&&q?{...q,ammAccount:raw.account}:q;
   }
   private async confirm(w:Watch){
     const {signalId:id,rawCurrency:currency,issuer}=w.signal;
