@@ -22,7 +22,7 @@ from guarded_flat_paper_cutover import (
 )
 
 BASE="5955f698789d1dff828acce188fa4ceb98da6212"
-B111_REQUIRED="aa80cc24b400509e377c670db5b095e3edbbbbbd"
+B111_REQUIRED="a798a7e7e5f266723535299054672cd406053bd4"
 ACTIVE_DEFAULT=Path("/root/hunterix-vnext-stage-20261116")
 REVIEW_DEFAULT=Path("/root/hunterix-b111-cutover-review")
 SENTINEL="state/paper-entry-freeze.flag"
