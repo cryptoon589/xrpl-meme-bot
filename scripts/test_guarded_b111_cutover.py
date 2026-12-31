@@ -15,7 +15,7 @@ spec.loader.exec_module(m)
 
 def run_tests():
     assert m.BASE=="5955f698789d1dff828acce188fa4ceb98da6212"
-    assert m.B111_REQUIRED=="aa80cc24b400509e377c670db5b095e3edbbbbbd"
+    assert m.B111_REQUIRED=="a798a7e7e5f266723535299054672cd406053bd4"
     assert m.CAPTURE_ENV=="BOT_PAPER_B7_SHADOW"
     for name in (
         ("node","scripts/test_b5_observer.js"),
