@@ -1,15 +1,17 @@
+import { B113Exits } from './b113Exits';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Candle } from './marketTape';
 import type { B4Quote } from './b4EarlyFlowProbe';
 
 type Lane='B'|'C';
-type Task='entry'|'mark'|'exit';
+type Task='entry'|'mark'|'exit'|'adaptive';
 type Quote=B4Quote & {ammAccount?:string};
 type Options={
+  adaptive?:boolean;
   allowed:()=>boolean;
   permit:(currency:string,issuer:string)=>boolean;
-  quote:(currency:string,issuer:string,account:string|undefined,task:Task)=>Promise<Quote|null|undefined>;
+  quote:(currency:string,issuer:string,account:string|undefined,task:Task,blocked?:(why:string)=>void)=>Promise<Quote|null|undefined>;
   now?:()=>number;
 };
 type Setup={key:string;lane:Lane;anchor:number;xrp:number};
@@ -38,6 +40,14 @@ export class B111Shadow{
   private cash={B:5,C:1};
   private stopped=false;
   private busy=false;
+  private experiments=new Map<Lane,B113Exits>();
+  private blocks=new Map<Ticket,Record<string,number>>();
+  private block(w:Ticket,why:string){
+    if(!this.cfg.adaptive)return;
+    const counts=this.blocks.get(w)??{};
+    counts[why]=(counts[why]??0)+1;
+    this.blocks.set(w,counts);
+  }
   constructor(root:string,private cfg:Options){
     this.now=cfg.now??Date.now;
     this.cold=Math.floor(this.now()/M)+1;
@@ -55,7 +65,7 @@ export class B111Shadow{
       if(data&&!data.endsWith('\n'))throw Error('Incomplete B111 journal');
       for(const line of data.split('\n'))if(line)this.apply(JSON.parse(line));
     }finally{fs.closeSync(fd);}
-    this.write('session',{holdSec:1800,restored:this.open.size,abandoned:this.waiting.size});
+    this.write('session',{adaptive:!!cfg.adaptive,holdSec:1800,restored:this.open.size,abandoned:this.waiting.size});
   }
   private check(fd:number,add:number){
     const s=fs.fstatSync(fd);
@@ -65,11 +75,22 @@ export class B111Shadow{
     if(r.schema!==1||r.simulationOnly!==true||r.seq!==this.seq+1||!Number.isSafeInteger(r.at)||
        r.at<this.last||r.at>this.now())throw Error('B111 sequence');
     this.seq=r.seq;this.last=r.at;
-    if(r.type==='session'||r.type==='gap'){this.waiting.clear();return;}
+    if(r.type==='session'||r.type==='gap'){
+      for(const experiment of this.experiments.values())experiment.gap();
+      this.blocks.clear();this.waiting.clear();return;
+    }
     if(r.type==='pulse')return;
     const l:Lane=r.lane;
     if(!['B','C'].includes(l)||typeof r.key!=='string'||!account.test(r.key.split(':')[1]))throw Error('B111 issue');
     const p=this.open.get(l);
+    const study=this.experiments.get(l);
+    if(r.jobs){
+      if(!study||p?.key!==r.key)throw Error('Orphan B113 jobs');
+      study.settle(r.jobs,r.start,r.at,r.quote);
+    }else if(r.type==='sample'&&r.swapPrice!==undefined){
+      if(!study||p?.key!==r.key)throw Error('Orphan swap');
+      study.sample(r.swapPrice,r.at);
+    }else if(r.type==='mark'&&r.quote)study?.sample(r.quote.poolXRP/r.quote.poolTokens,r.at);
     if(r.type==='setup'){
       if(!Number.isSafeInteger(r.anchor))throw Error('B111 invalid setup');
       this.cooldown.set(r.key,r.anchor+90);
@@ -78,12 +99,18 @@ export class B111Shadow{
       if(p||this.waiting.has(l))throw Error('B111 overlapping queue');
       this.waiting.set(l,r);
     }
-    else if(r.type==='skip')this.waiting.delete(l);
+    else if(r.type==='skip'){
+      const w=this.waiting.get(l);
+      if(w)this.blocks.delete(w);
+      this.waiting.delete(l);
+    }
     else if(r.type==='entry'){
       if(p||this.waiting.get(l)?.key!==r.key||!valid(r.size)||r.size>cap(l)||!valid(r.tokens)||
          !valid(r.price)||!account.test(r.account)||r.due!==r.at+30*M||this.cash[l]<r.size*1.01)
         throw Error('B111 invalid entry');
+      this.blocks.delete(this.waiting.get(l)!);
       this.waiting.delete(l);
+      if(r.adaptive)this.experiments.set(l,new B113Exits(r));
       this.cash[l]-=r.size*1.01;
       this.open.set(l,{...r,marked:false});
     }else if(r.type==='close'||r.type==='mark'){
@@ -92,26 +119,39 @@ export class B111Shadow{
       if(!Number.isFinite(r.received)||r.received<0||Math.abs(r.net-(r.received-p.size*1.01))>1e-9||
          !Number.isFinite(r.net))throw Error('B111 invalid settlement');
       this.cash[l]+=r.received;
-      this.open.delete(l);
+      this.blocks.delete(p);this.open.delete(l);this.experiments.delete(l);
     }else if(!['signal','breakout','expired','sample','liquidity','failure','occupied','cancel'].includes(r.type))
       throw Error('B111 unknown event');
   }
   private write(type:string,fields:object={},at=this.now()){
     if(this.stopped||!this.cfg.allowed())throw Error('B111 disabled');
-    const r={...fields,schema:1,simulationOnly:true,seq:this.seq+1,at,type};
+    const meta=fields as {lane?:Lane};
+    const ticket=meta.lane?(this.waiting.get(meta.lane)??this.open.get(meta.lane)):undefined;
+    const blocked=ticket?this.blocks.get(ticket):undefined;
+    const r={...fields,...(blocked&&['entry','skip','close'].includes(type)?{blocked}:{}),schema:1,simulationOnly:true,seq:this.seq+1,at,type};
     const data=Buffer.from(JSON.stringify(r)+'\n'),f=fs.constants;
     const fd=fs.openSync(this.file,f.O_APPEND|f.O_WRONLY|f.O_NOFOLLOW|f.O_NONBLOCK);
     try{
       this.check(fd,data.length);
       this.apply(r);
       if(fs.writeSync(fd,data)!==data.length)throw Error('B111 short write');
-      if(['entry','close','session'].includes(type))fs.fsyncSync(fd);
+      if(['entry','close','session'].includes(type)||'jobs' in r)fs.fsyncSync(fd);
     }finally{fs.closeSync(fd);}
   }
   private halt(){this.stopped=true;console.error('[B111] simulation halted, inspect safety and private journal');}
   private reset(reason:string){
     this.write('gap',{reason,abandoned:this.waiting.size,watches:this.watches.size});
     this.history.clear();this.watches.clear();this.cold=Math.floor(this.now()/M)+1;
+  }
+  swap(key:string,amm:string,price:number,at:number){
+    if(!this.cfg.adaptive||this.stopped||!valid(price))return;
+    try{
+      for(const p of this.open.values()){
+        if(p.key!==key||p.account!==amm||!this.experiments.has(p.lane)||
+           at<=p.due-30*M||at>=p.due||at>this.now()||this.now()-at>15000)continue;
+        this.write('sample',{key,lane:p.lane,swapPrice:price,observed:at});
+      }
+    }catch{this.halt();}
   }
   observe(e:any){
     if(this.stopped||e?.validated!==true)return;
@@ -195,8 +235,30 @@ export class B111Shadow{
   private close(p:Position,reason:string,q?:Quote){
     const amount=q?p.tokens*(1-q.tradingFeeUnits/100000):0;
     const received=q?Math.max(0,q.poolXRP*amount/(q.poolTokens+amount)-.001):0;
-    this.write('close',{lane:p.lane,key:p.key,reason,received,net:received-p.size*1.01,
-      delayMs:this.now()-p.due,quote:q});
+    const at=this.now();
+    const study=this.experiments.get(p.lane);
+    this.write('close',{experiment:study?.result(at,q),lane:p.lane,key:p.key,reason,received,net:received-p.size*1.01,
+      delayMs:at-p.due,quote:q},at);
+  }
+  private async adaptiveQuote(p:Position,now:number){
+    const study=this.experiments.get(p.lane);
+    if(!study)return false;
+    const {lane,key}=p;
+    const expired=study.orders(now,true);
+    if(expired.length)this.write('failure',{lane,key,start:now,jobs:expired,task:'adaptive',reason:'deadline'});
+    const jobs=study.orders(now);
+    if(!jobs.length||p.due-now<16000)return false;
+    const [c,i]=key.split(':');
+    const q=this.cfg.permit(c,i)?await this.cfg.quote(c,i,p.account,'adaptive',why=>this.block(p,why)):null;
+    const at=this.now();
+    if(!this.cfg.allowed())throw Error();
+    if(this.open.get(lane)!==p||q===undefined)return true;
+    const ok=q&&q.source==='amm'&&q.ammAccount===p.account&&this.cfg.permit(c,i)&&
+      Number.isSafeInteger(q.observedAtMs)&&q.observedAtMs>=now&&q.observedAtMs<=at&&at-now<=15000&&
+      valid(q.poolXRP)&&valid(q.poolTokens)&&Number.isInteger(q.tradingFeeUnits)&&
+      q.tradingFeeUnits>=0&&q.tradingFeeUnits<=1000;
+    this.write(ok?'sample':'failure',{lane,key,start:now,jobs,task:'adaptive',quote:ok?q:undefined},at);
+    return true;
   }
   async tick(){
     if(this.stopped||this.busy)return;
@@ -213,13 +275,27 @@ export class B111Shadow{
         this.write('skip',{key:w.key,lane:w.lane,reason:'entry_deadline'});
       const positions=[...this.open.values()].sort((a,b)=>a.due-b.due);
       const exit=positions.find(p=>now>=p.due);
-      const entry=this.pulse&&this.previous===Math.floor(now/M)-1?[...this.waiting.values()].find(w=>now>=w.due):undefined;
+      if(!exit&&this.cfg.adaptive){
+        for(const p of positions)if(await this.adaptiveQuote(p,now)){
+          for(const w of this.waiting.values())this.block(w,'adaptive_due');
+          return;
+        }
+      }
+      const fresh=this.pulse&&this.previous===Math.floor(now/M)-1;
+      const queued=[...this.waiting.values()].filter(w=>now>=w.due);
+      const entry=fresh?queued[0]:undefined;
+      for(const w of queued){
+        if(exit)this.block(w,'exit_due');
+        else if(!fresh)this.block(w,'stream_or_minute');
+        else if(entry!==w)this.block(w,'other_lane');
+      }
       const mark=positions.find(p=>!p.marked&&now>=p.due-15*M&&now<p.due-12*M);
-      const job=exit??entry??mark;
+      const job=exit??(this.cfg.adaptive?mark??entry:entry??mark);
       if(!job)return;
-      const task:Task=exit?'exit':entry?'entry':'mark';
+      const task:Task=exit?'exit':job===mark?'mark':'entry';
+      if(task==='mark'&&entry)this.block(entry,'mark_due');
       const {key,lane,due}=job,[c,i]=key.split(':');
-      const q=this.cfg.permit(c,i)?await this.cfg.quote(c,i,task==='entry'?undefined:(exit??mark)?.account,task):null;
+      const q=this.cfg.permit(c,i)?await this.cfg.quote(c,i,task==='entry'?undefined:(exit??mark)?.account,task,why=>this.block(job,why)):null;
       const at=this.now();
       if(!this.cfg.allowed())throw Error();
       if((task==='entry'?this.waiting:this.open).get(lane)!==job||q===undefined)return;
@@ -231,20 +307,21 @@ export class B111Shadow{
          q.tradingFeeUnits<0||q.tradingFeeUnits>1000||q.source!=='amm'){
         this.write('failure',{key,lane,task});
         if(exit)this.close(exit,'unpriced');
-        else if(entry)this.write('skip',{key,lane,reason:'quote_failed'});
+        else if(entry&&task==='entry')this.write('skip',{key,lane,reason:'quote_failed'});
         else this.write('mark',{key,lane,missing:true});
         return;
       }
       const price=q.poolXRP/q.poolTokens;
       if(exit)this.close(exit,'priced',q);
-      else if(entry){
+      else if(entry&&task==='entry'){
         const size=Math.min(cap(lane),q.poolXRP*.001);
         if(!this.pulse||at-this.pulse>30000||laneOf(q.poolXRP)!==lane||q.poolXRP<entry.xrp*.85||
            this.cash[lane]<size*1.01){
-          this.write('skip',{key,lane,reason:'entry_guard'});return;
+          this.write('skip',{key,lane,reason:'entry_guard',detail:!this.pulse||at-this.pulse>30000?'stream':
+            laneOf(q.poolXRP)!==lane?'lane':q.poolXRP<entry.xrp*.85?'reserve_drop':'cash'});return;
         }
         const amount=size*(1-q.tradingFeeUnits/100000);
-        this.write('entry',{lane,key,size,price,account:q.ammAccount,quote:q,anchor:job.anchor,
+        this.write('entry',{adaptive:!!this.cfg.adaptive,lane,key,size,price,account:q.ammAccount,quote:q,anchor:job.anchor,
           tokens:q.poolTokens*amount/(q.poolXRP+amount),due:at+30*M,delayMs:at-due},at);
       }else if(mark)this.write('mark',{key,lane,move:price/mark.price-1,quote:q});
     }catch{this.halt();}
