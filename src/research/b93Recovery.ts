@@ -212,7 +212,7 @@ export class B93Recovery{
     }
     p.xrp=x;p.tokens=y;
   }
-  async tick(){
+  async tick(exitOnly?:boolean){
     if(this.busy||this.stopped||!this.pools.size)return;
     this.busy=true;
     try{
@@ -222,6 +222,7 @@ export class B93Recovery{
       const due=[...this.pools.values()].filter(p=>(p.phase==='entry'||p.phase==='exit')&&p.due<=now)
         .sort((a,b)=>Number(b.phase==='exit')-Number(a.phase==='exit')||a.due-b.due);
       for(const p of due){
+        if(exitOnly!==undefined&&exitOnly!==(p.phase==='exit'))continue;
         if(!this.cfg.permit(p.currency,p.issuer)){this.pools.delete(p.amm);continue;}
         if(now-p.due>15000){this.finish(p,'budget_deadline');continue;}
         const phase=p.phase;
