@@ -243,7 +243,10 @@ async function main() {
     onRecord:b53?(type,at,row)=>b53.baseline(type,at,row):undefined,
     fetch:(currency,issuer)=>xrplClient.getAMMInfo({currency:'XRP'},{currency,issuer})
   }):null;
+  const b113=process.env.BOT_PAPER_B113_EXITS==='1'&&process.env.BOT_PAPER_B111_SHADOW==='1'&&
+    process.env.BOT_PAPER_B93_RECOVERY==='1';
   const b8=process.env.BOT_PAPER_B8_SHADOW==='1'&&b53&&b7?new B8Momentum(process.cwd(),{
+    drain:b113,
     allowed:()=>b5Allowed()&&process.env.BOT_PAPER_B7_SHADOW==='1'&&process.env.BOT_PAPER_B8_SHADOW==='1'&&
       process.env.BOT_PAPER_B53_COVERAGE==='1'&&process.env.BOT_PAPER_MEME_ONLY==='1'&&
       process.env.BOT_PAPER_MEME_DISCOVERY==='1',
@@ -258,7 +261,10 @@ async function main() {
     const tape=new MarketTape(process.cwd(),()=>b5Allowed()&&process.env.BOT_PAPER_B53_COVERAGE==='1'&&
       process.env.BOT_PAPER_MEME_ONLY==='1'&&process.env.BOT_PAPER_MEME_DISCOVERY==='1',
       (raw,issuer)=>!manualBlacklist.isBlocked(decodeIssuedCurrencyName(raw)??raw,issuer,raw),
-      b8?(row,at)=>b8.observe(row,at):undefined, (minute,bars)=>b111?.minute(minute,bars));
+      b8?(row,at)=>{
+        b8.observe(row,at);
+        if(b113)b111?.swap(row.flow.rawCurrency+':'+row.flow.issuer,row.amm,row.price,at);
+      }:undefined, (minute,bars)=>b111?.minute(minute,bars));
     if(process.env.BOT_PAPER_B93_RECOVERY==='1'&&b8){
       b93=new B93Recovery(process.cwd(),{
         allowed:()=>b5Allowed()&&['BOT_PAPER_B93_RECOVERY','BOT_PAPER_B9_LAUNCH','BOT_PAPER_B8_SHADOW',
@@ -271,11 +277,12 @@ async function main() {
     }
     if(b93&&process.env.BOT_PAPER_B111_SHADOW==='1'){
       b111=new B111Shadow(process.cwd(),{
-        allowed:()=>b5Allowed()&&['BOT_PAPER_B111_SHADOW','BOT_PAPER_B93_RECOVERY','BOT_PAPER_B9_LAUNCH',
+        adaptive:b113,
+        allowed:()=>b5Allowed()&&(!b113||process.env.BOT_PAPER_B113_EXITS==='1')&&['BOT_PAPER_B111_SHADOW','BOT_PAPER_B93_RECOVERY','BOT_PAPER_B9_LAUNCH',
           'BOT_PAPER_B8_SHADOW','BOT_PAPER_B7_SHADOW','BOT_PAPER_B53_COVERAGE','BOT_PAPER_MEME_ONLY',
           'BOT_PAPER_MEME_DISCOVERY'].every(k=>process.env[k]==='1'),
         permit:(raw,issuer)=>!manualBlacklist.isBlocked(decodeIssuedCurrencyName(raw)??raw,issuer,raw),
-        quote:(raw,issuer,amm,task)=>b53.spareQuote(raw,issuer,amm,task)
+        quote:(raw,issuer,amm,task,deny)=>b53.spareQuote(raw,issuer,amm,task,deny)
       });
       info('[B111] isolated B and C simulations enabled');
     }
@@ -293,6 +300,12 @@ async function main() {
   if(b5){
     setInterval(()=>{
       const first=b7&&b53?b53.monitorFirst():Promise.resolve();
+      if(b113&&b111){
+        const study=b111;
+        void first.then(()=>b93?.tick(true)).then(()=>b8?.tick())
+          .then(()=>study.tick()).then(()=>b93?.tick(false)).then(()=>b5.tick()).then(()=>b53?.tick());
+        return;
+      }
       void first.then(()=>b5.tick()).then(()=>b53?.tick()).then(()=>b8?.tick()).then(()=>b93?.tick()).then(()=>b111?.tick());
     },1000).unref();
     info('[B5] targeted PAPER research enabled, separate observation journal');
