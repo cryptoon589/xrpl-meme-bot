@@ -161,7 +161,7 @@ function compare(a){
   }
   return result;
 }
-function report(root,clock=Date.now){
+function verifiedLedger(root,clock=Date.now){
   const data=path.join(root,'data');
   if(!fs.lstatSync(data).isDirectory())throw Error('Unsafe data folder');
   privateDir(path.join(data,'b7-shadow'));
@@ -175,6 +175,10 @@ function report(root,clock=Date.now){
     const {B7Paper}=require(path.resolve('dist/research/b7Paper.js'));
     new B7Paper(tmp,{now:()=>now,allowed:()=>true,tagged:()=>false});
   }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+  return {ledger,now,data};
+}
+function report(root,clock=Date.now){
+  const {ledger,now,data}=verifiedLedger(root,clock);
   const trades=paths(ledger),hist=history(data,trades);
   const detail=trades.map(({entry:e,close,outcome})=>({
     ...label(e.id),key:issue(e.id),entryUTC:iso(e.at),costXRP:e.position.cost,
@@ -196,7 +200,7 @@ function report(root,clock=Date.now){
       otherWins:compare(original.filter(t=>!target(t)&&won(t))),
       nonWins:compare(original.filter(t=>!won(t)))},detail};
 }
-module.exports={report,focus,cutoff};
+module.exports={report,focus,cutoff,verifiedLedger,sell,issue,label,privateDir,daily,features,history};
 if(require.main===module){
   for(const [k,v] of Object.entries(report(process.cwd()))){
     for(const item of k==='detail'?v:[v])console.log(k,JSON.stringify(item,(_,x)=>typeof x==='number'?+x.toFixed(6):x));
