@@ -6,7 +6,7 @@ import { B7Paper } from './b7Paper';
 
 type Row=ReturnType<typeof reserves>[number];
 type Point={at:number;price:number;xrp:number;signed:number;hash:string};
-type Options={allowed:()=>boolean; tagged:(c:string,i:string)=>boolean; now?:()=>number;
+type Options={drain?:boolean;allowed:()=>boolean; tagged:(c:string,i:string)=>boolean; now?:()=>number;
   quote:(c:string,i:string)=>Promise<B4Quote|null|undefined>};
 type Candidate={at:number;price:number;id:string;pool:number};
 type History={points:Point[];lastLog:number};
@@ -71,7 +71,7 @@ export class B8Momentum{
         if(r.until>now)this.until.set(r.key,r.until);
       }
     }
-    this.log('session',{coldWindows:true});
+    this.log('session',{coldWindows:true,drain:!!opts.drain});
   }
   private safe(){
     if(!this.stopped&&!this.opts.allowed())this.stopped=true;
@@ -91,6 +91,7 @@ export class B8Momentum{
   observe(row:Row,at:number){
     try{
       if(!this.safe())return;
+      if(this.opts.drain)return;
       const {flow,xrp,price}=row,{rawCurrency:c,issuer:i,txHash:hash}=flow,key=c+':'+i;
       if(!Number.isSafeInteger(at)||at<this.last||at>this.now()||this.now()-at>15000||
         !hash||!/^([a-fA-F0-9]{64})$/.test(hash)||![price,xrp,flow.volumeXRP].every(v=>Number.isFinite(v)&&v>0))return;
@@ -144,6 +145,7 @@ export class B8Momentum{
           if(this.safe()&&q!==undefined)this.paper.sample(due,q);
           return;
         }
+        if(this.opts.drain)return;
         for(const [key,c] of this.queue){
           const [raw,issuer]=key.split(':');
           const q=await this.opts.quote(raw,issuer);
