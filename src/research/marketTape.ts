@@ -13,7 +13,7 @@ export function reserves(event:any){
     if(n?.LedgerEntryType==='AccountRoot'&&/^[A-Fa-f0-9]{64}$/.test(f?.AMMID)&&
        typeof f.Account==='string'&&n.PreviousFields?.Balance!==undefined)pools.set(f.Account,f);
   }
-  const rows:{flow:NonNullable<ReturnType<typeof classifyValidatedAmmFlow>>;xrp:number;price:number}[]=[];
+  const rows:{amm:string;flow:NonNullable<ReturnType<typeof classifyValidatedAmmFlow>>;xrp:number;price:number}[]=[];
   if(!pools.size)return rows;
   for(const item of nodes){
     const n=item?.ModifiedNode,f=n?.FinalFields;
@@ -27,7 +27,7 @@ export function reserves(event:any){
     if(!flow?.txHash)continue;
     const xrp=Number(pools.get(amm).Balance)/1e6,tokens=Number(f.Balance.value)*(low?1:-1);
     if(!(xrp>0&&tokens>0&&Number.isFinite(xrp/tokens)&&xrp/tokens>0))continue;
-    rows.push({flow,xrp,price:xrp/tokens});
+    rows.push({amm,flow,xrp,price:xrp/tokens});
   }
   return rows;
 }
@@ -55,12 +55,12 @@ export class MarketTape{
       const minute=Math.floor(at/60000);
       if(minute!==this.current)this.flush(at);
       if(this.stopped||minute!==this.current)return;
-      for(const {flow,xrp,price} of reserves(event)){
+      for(const {amm,flow,xrp,price} of reserves(event)){
         const key=flow.rawCurrency+':'+flow.issuer,hash=key+':'+flow.txHash;
         if(this.seen.has(hash)||!this.permit(flow.rawCurrency,flow.issuer))continue;
         if(this.seen.size>=50000||this.bars.size>=5000)throw Error('capacity');
         this.seen.add(hash);
-        try{this.listener?.({flow,xrp,price},at);}catch{this.listener=undefined;console.error("[B8] flow listener disabled");}
+        try{this.listener?.({amm,flow,xrp,price},at);}catch{this.listener=undefined;console.error("[B8] flow listener disabled");}
         const old=this.bars.get(key);
         this.bars.set(key,{key,minute,at,xrp,price,swaps:(old?.swaps??0)+1,volume:(old?.volume??0)+flow.volumeXRP});
       }
