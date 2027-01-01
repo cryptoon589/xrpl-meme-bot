@@ -240,11 +240,18 @@ export class B5Observer {
   }
   private target(t:Track){return t.entry.observedAtMs+horizons[t.next]*60000;}
   // B8 never borrows B7 reserved capacity or bypasses shared backoff.
-  async spareQuote(currency:string,issuer:string,expectedAmm?:string,study?:'entry'|'exit'|'mark'):Promise<(B4Quote & {ammAccount?:string})|null|undefined>{
+  async spareQuote(currency:string,issuer:string,expectedAmm?:string,study?:'entry'|'exit'|'mark'|'adaptive',blocked?:(why:string)=>void):Promise<(B4Quote & {ammAccount?:string})|null|undefined>{
     const now=this.now(),next=this.opts.b7?.dueAt();
-    if(!this.opts.experiment||!this.opts.b7||!this.safe()||
-       (next!==undefined&&next-now<16000)||!this.budget.ready(now,true))return undefined;
-    if(study && study!=='exit' && this.budget.extra.length>=(study==='entry'?18:20))return undefined;
+    const deny=(why:string)=>{blocked?.(why);return undefined;};
+    if(!this.opts.experiment||!this.opts.b7||!this.safe())return deny('disabled');
+    if(next!==undefined&&next-now<16000)return deny('b7_reserved');
+    const b=this.budget;
+    if(!b.ready(now,true))return deny(b.busy?'in_flight':now<b.next?'spacing_or_backoff':
+      b.starts.length>=60?'global60':b.starts.length-b.monitors.length>=36?'nonMonitor36':'extra24');
+    if(study&&study!=='exit'){
+      const cap=study==='entry'?18:study==='mark'?20:22;
+      if(b.extra.length>=cap)return deny('extra'+cap);
+    }
     this.budget.begin(now,true);
     try{return await this.quote(currency,issuer,false,true,expectedAmm,study);}
     catch{this.fail();return null;}
